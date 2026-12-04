@@ -20,7 +20,7 @@ static const Color BC_COL[BC_COUNT] = {
     { 255, 240, 60, 255 }, { 90, 160, 255, 255 }, { 255, 70, 70, 255 }, { 120, 255, 255, 255 },
     { 255, 140, 30, 255 }, { 70, 255, 140, 255 }, { 255, 255, 255, 255 }, { 160, 60, 255, 255 } };
 
-typedef struct { bool alive; int type, hp, maxHp; float hitFlash, fuse, appear; Color col; } Brick;
+typedef struct { bool alive; int type, hp, maxHp, fuseOwner; float hitFlash, fuse, appear; Color col; } Brick;
 typedef struct {
     bool active; Vector2 pos, vel; float spin; int stuck; float stuckOff, stuckT; int lastPad;
     Vector2 trail[BO_BALL_TRAIL]; int trailHead;
@@ -147,8 +147,9 @@ static void LaunchBall(Ball *b) {
     PlaySfx(SFX_PADDLE, 0.5f, 1.3f);
 }
 
-static void BreakoutAddScore(long pts, Vector2 at, Color c, bool show) {
+static void BreakoutAddScore(long pts, Vector2 at, Color c, bool show, int owner) {
     BO.score += pts;
+    CreditScore(owner, pts);
     if (show) { char buf[16]; snprintf(buf, sizeof(buf), "%ld", pts); AddText(at, buf, c, 28, 0.7f); }
     if (BO.score >= BO.nextLife) {
         BO.lives++; BO.nextLife += 50000;
@@ -165,7 +166,7 @@ static void DropCapsule(Vector2 pos) {
     }
 }
 
-static void DestroyBrick(int r, int c, bool chain) {
+static void DestroyBrick(int r, int c, int owner) {
     Brick *b = &BO.br[r][c];
     if (!b->alive) return;
     b->alive = false;
@@ -175,7 +176,7 @@ static void DestroyBrick(int r, int c, bool chain) {
     BO.combo++; if (BO.combo > BO.bestCombo) BO.bestCombo = BO.combo;
     int mult = 1 + BO.combo / 5; if (mult > 8) mult = 8;
     long pts = (b->type == BR_TOUGH ? 100 : (b->type == BR_EXPLOSIVE ? 120 : 50)) * mult;
-    BreakoutAddScore(pts, ctr, ColLerp(b->col, WHITE, 0.4f), mult > 1);
+    BreakoutAddScore(pts, ctr, ColLerp(b->col, WHITE, 0.4f), mult > 1, owner);
     Burst(ctr, 18, 100, 500, b->col, 0.6f, PK_SPARK);
     for (int i = 0; i < 4; i++) Emit(PK_SHARD, ctr, VAng(frange(0, 6.28f), frange(100, 400)), frange(0.5f, 1.0f), frange(14, 30), b->col, 1.5f);
     Emit(PK_DOT, ctr, V2(0, 0), 0.2f, 120, ColLerp(b->col, WHITE, 0.5f), 0);
@@ -194,17 +195,16 @@ static void DestroyBrick(int r, int c, bool chain) {
             int rr = r + dr, cc = c + dc;
             if (rr < 0 || cc < 0 || rr >= BO_ROWS || cc >= BO_COLS) continue;
             Brick *nb = &BO.br[rr][cc];
-            if (nb->alive && nb->type != BR_STEEL && nb->fuse <= 0) nb->fuse = 0.09f;
+            if (nb->alive && nb->type != BR_STEEL && nb->fuse <= 0) { nb->fuse = 0.09f; nb->fuseOwner = owner; }
         }
     } else if (frand() < 0.13f) DropCapsule(ctr);
-    (void)chain;
 }
 
-static void HitBrick(int r, int c, bool fire) {
+static void HitBrick(int r, int c, bool fire, int owner) {
     Brick *b = &BO.br[r][c];
     if (b->type == BR_STEEL) { b->hitFlash = 1; PlaySfx(SFX_STEEL, 0.4f, frange(0.95f, 1.05f)); return; }
     b->hp -= fire ? 99 : 1; b->hitFlash = 1;
-    if (b->hp <= 0) DestroyBrick(r, c, false);
+    if (b->hp <= 0) DestroyBrick(r, c, owner);
     else { PlaySfx(SFX_STEEL, 0.3f, 1.5f); Rectangle rc = BrickRect(r, c); Burst(V2(rc.x + rc.width / 2, rc.y + rc.height / 2), 6, 60, 250, b->col, 0.3f, PK_SPARK); }
 }
 
@@ -221,11 +221,11 @@ static bool BallBricks(Ball *b) {
         if (b->pos.x < rc.x - BO_BALL_R || b->pos.x > rc.x + rc.width + BO_BALL_R) continue;
         Vector2 push, n;
         if (!CircleRect(b->pos, BO_BALL_R, rc, &push, &n)) continue;
-        if (fire && br->type != BR_STEEL) { HitBrick(r, c, true); continue; }
+        if (fire && br->type != BR_STEEL) { HitBrick(r, c, true, b->lastPad); continue; }
         b->pos = Vector2Add(b->pos, push);
         float vn = Vector2DotProduct(b->vel, n);
         if (vn < 0) b->vel = Vector2Subtract(b->vel, Vector2Scale(n, 2 * vn));
-        HitBrick(r, c, false);
+        HitBrick(r, c, false, b->lastPad);
         return true;
     }
     return false;
@@ -400,7 +400,7 @@ static void ApplyCapsule(int k, Capsule *c) {
     PlaySfx(c->type == BC_SHRINK ? SFX_DOWN : SFX_POWERUP, 0.55f, 1);
     AddText(at, BC_NAME[c->type], BC_COL[c->type], 40, 1.3f);
     Burst(at, 24, 100, 400, BC_COL[c->type], 0.5f, PK_SPARK);
-    BreakoutAddScore(100, at, WHITE, false);
+    BreakoutAddScore(100, at, WHITE, false, k);
 }
 
 //------------------------------------------------------------------ flow
@@ -450,7 +450,7 @@ static void BreakoutStep(float dt, float realDt) {
             if (BO.bricksLeft <= 0) {
                 W.phase = PH_WAVECLEAR; W.phaseT = 0;
                 long bonus = 2000L * BO.level;
-                BreakoutAddScore(bonus, V2(ACX, ACY + 60), C_GOLD, false);
+                BreakoutAddScore(bonus, V2(ACX, ACY + 60), C_GOLD, false, -2);
                 char buf[40]; snprintf(buf, sizeof(buf), "LEVEL BONUS %ld", bonus);
                 AddText(V2(ACX, ACY + 70), buf, C_GOLD, 48, 2.0f);
                 PlaySfx(SFX_FANFARE, 0.5f, 1.2f);
@@ -485,7 +485,7 @@ static void BreakoutStep(float dt, float realDt) {
             if (!b->alive) continue;
             if (b->appear < 1) b->appear = fminf(1, b->appear + realDt * 3);
             b->hitFlash = Approach(b->hitFlash, 0, dt * 6);
-            if (b->fuse > 0) { b->fuse -= dt; if (b->fuse <= 0) DestroyBrick(r, c, true); }
+            if (b->fuse > 0) { b->fuse -= dt; if (b->fuse <= 0) DestroyBrick(r, c, b->fuseOwner); }
         }
     }
     // balls
@@ -549,7 +549,7 @@ static void BreakoutStep(float dt, float realDt) {
         if (r < 0 || r >= BO_ROWS) continue;
         for (int c = 0; c < BO_COLS; c++) {
             if (!BO.br[r][c].alive) continue;
-            if (CheckCollisionPointRec(l->pos, BrickRect(r, c))) { HitBrick(r, c, false); l->active = false; Burst(l->pos, 5, 80, 250, C_RED, 0.25f, PK_SPARK); break; }
+            if (CheckCollisionPointRec(l->pos, BrickRect(r, c))) { HitBrick(r, c, false, l->owner); l->active = false; Burst(l->pos, 5, 80, 250, C_RED, 0.25f, PK_SPARK); break; }
         }
     }
 }
@@ -667,6 +667,10 @@ static void BreakoutHud(void) {
         float tx = k == 0 ? 520 : VW - 520;
         snprintf(buf, sizeof(buf), "%s%s", k == 0 ? "CYAN" : "MAGENTA", W.pl[k].cpu ? " CPU" : "");
         Txt(fUI, buf, tx, 40, 28, W.pl[k].col, k == 0 ? 0 : 2);
+        if (BO.players > 1) {
+            float nw = TxtW(fUI, buf, 28);
+            Txt(fUI, TextFormat("%ld", W.pl[k].score), k == 0 ? tx + nw + 18 : tx - nw - 18, 40, 30, WHITE, k == 0 ? 0 : 2);
+        }
         float yy = 76;
         struct { float t; int c; } pf[] = { { BO.wideT[k], BC_WIDE }, { BO.laserT[k], BC_LASER }, { BO.catchT[k], BC_CATCH }, { BO.shrinkT[k], BC_SHRINK } };
         for (int i = 0; i < 4; i++) if (pf[i].t > 0) {

@@ -10,16 +10,28 @@ static void SaveData(void) {
             S.hkP2, S.hkFirstTo, S.hkPucks, S.hkWell, S.hkPowerups, S.boP2);
     fprintf(f, "vs %d %d %d %d\n", VSS.matches, VSS.winsP1, VSS.winsP2, VSS.bestStreak);
     fprintf(f, "hk %d %d %d %d\n", HKS.matches, HKS.winsP1, HKS.winsP2, HKS.bestStreak);
-    for (int i = 0; i < NUM_HISCORES; i++) fprintf(f, "hs %s %d %d %d\n", HS[i].name, HS[i].score, HS[i].wave, HS[i].players);
-    for (int i = 0; i < NUM_HISCORES; i++) fprintf(f, "hsb %s %d %d %d\n", HSB[i].name, HSB[i].score, HSB[i].wave, HSB[i].players);
+    static const char *keys[NUM_TABLES] = { "hsc", "hss", "hbc", "hbs" };
+    for (int t = 0; t < NUM_TABLES; t++) for (int i = 0; i < NUM_HISCORES; i++)
+        fprintf(f, "%s %s %s %d %d\n", keys[t], HST[t][i].name, HST[t][i].name2[0] ? HST[t][i].name2 : "-", HST[t][i].score, HST[t][i].wave);
     fclose(f);
 }
 
 static void DefaultScores(void) {
     const char *names[NUM_HISCORES] = { "NEO", "CLV", "PIX", "RAY", "SDL", "ARM", "GPU", "BAT" };
-    for (int i = 0; i < NUM_HISCORES; i++) {
-        snprintf(HS[i].name, 4, "%s", names[i]); HS[i].score = 60000 - i * 7000; HS[i].wave = 10 - i; HS[i].players = 2;
-        snprintf(HSB[i].name, 4, "%s", names[NUM_HISCORES - 1 - i]); HSB[i].score = 40000 - i * 4500; HSB[i].wave = 8 - i; HSB[i].players = 1;
+    int base[NUM_TABLES] = { 60000, 40000, 40000, 25000 }, step[NUM_TABLES] = { 7000, 4500, 4500, 2800 }, wv[NUM_TABLES] = { 10, 8, 8, 6 };
+    for (int t = 0; t < NUM_TABLES; t++) for (int i = 0; i < NUM_HISCORES; i++) {
+        HiScore *h = &HST[t][i];
+        bool coop = t == 0 || t == 2;
+        snprintf(h->name, 4, "%s", names[(i + t * 3) % NUM_HISCORES]);
+        snprintf(h->name2, 4, "%s", coop ? names[(i + t * 3 + 4) % NUM_HISCORES] : "");
+        h->score = base[t] - i * step[t]; h->wave = wv[t] - i < 1 ? 1 : wv[t] - i; h->players = coop ? 2 : 1;
+    }
+}
+
+static void InsertSorted(int t, HiScore e) {
+    for (int i = 0; i < NUM_HISCORES; i++) if (e.score > HST[t][i].score) {
+        for (int j = NUM_HISCORES - 1; j > i; j--) HST[t][j] = HST[t][j - 1];
+        HST[t][i] = e; return;
     }
 }
 
@@ -27,10 +39,11 @@ static void LoadData(void) {
     DefaultScores();
     FILE *f = fopen(SAVE_FILE, "r");
     if (!f) return;
-    char line[256]; int hi = 0, hib = 0;
+    char line[256]; int cnt[NUM_TABLES] = { 0 };
+    bool fresh[NUM_TABLES] = { false };
     while (fgets(line, sizeof(line), f)) {
         Settings t = S;
-        char nm[8] = { 0 }; int sc, wv, pl;
+        char nm[8] = { 0 }, nm2[8] = { 0 }, key[8] = { 0 }; int sc, wv, pl;
         if (sscanf(line, "settings2 %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t.musicVol, &t.sfxVol, &t.shake, &t.bloom, &t.scale,
                    &t.scanlines, &t.showFps, &t.rumble, &t.firstTo, &t.p2Mode, &t.arenaSel, &t.coopP2, &t.music,
                    &t.hkP2, &t.hkFirstTo, &t.hkPucks, &t.hkWell, &t.hkPowerups, &t.boP2) == 19) S = t;
@@ -42,11 +55,26 @@ static void LoadData(void) {
         }
         else if (sscanf(line, "vs %d %d %d %d", &VSS.matches, &VSS.winsP1, &VSS.winsP2, &VSS.bestStreak) == 4) {}
         else if (sscanf(line, "hk %d %d %d %d", &HKS.matches, &HKS.winsP1, &HKS.winsP2, &HKS.bestStreak) == 4) {}
-        else if (hib < NUM_HISCORES && sscanf(line, "hsb %3s %d %d %d", nm, &sc, &wv, &pl) == 4) { snprintf(HSB[hib].name, 4, "%s", nm); HSB[hib].score = sc; HSB[hib].wave = wv; HSB[hib].players = pl; hib++; }
-        else if (hi < NUM_HISCORES) {
-            pl = 2;
-            int got = sscanf(line, "hs %3s %d %d %d", nm, &sc, &wv, &pl);
-            if (got >= 3) { snprintf(HS[hi].name, 4, "%s", nm); HS[hi].score = sc; HS[hi].wave = wv; HS[hi].players = pl; hi++; }
+        else if (sscanf(line, "%7s %3s %3s %d %d", key, nm, nm2, &sc, &wv) == 5 && (!strcmp(key, "hsc") || !strcmp(key, "hss") || !strcmp(key, "hbc") || !strcmp(key, "hbs"))) {
+            int t = !strcmp(key, "hsc") ? 0 : !strcmp(key, "hss") ? 1 : !strcmp(key, "hbc") ? 2 : !strcmp(key, "hbs") ? 3 : -1;
+            if (t < 0 || cnt[t] >= NUM_HISCORES) continue;
+            HiScore *h = &HST[t][cnt[t]++];
+            snprintf(h->name, 4, "%s", nm); snprintf(h->name2, 4, "%s", strcmp(nm2, "-") ? nm2 : "");
+            h->score = sc; h->wave = wv; h->players = (t == 0 || t == 2) ? 2 : 1;
+            fresh[t] = true;
+        } else if (sscanf(line, "%7s %3s %d %d %d", key, nm, &sc, &wv, &pl) >= 4 && (!strcmp(key, "hs") || !strcmp(key, "hsb"))) {
+            // v1.0 / early v1.1 tables: sort old entries into the new solo / co-op tables
+            if (strcmp(key, "hs") && strcmp(key, "hsb")) continue;
+            if (sscanf(line, "%7s %3s %d %d %d", key, nm, &sc, &wv, &pl) < 5) pl = 2;
+            int t = (!strcmp(key, "hs") ? 0 : 2) + (pl == 1 ? 1 : 0);
+            if (fresh[t]) continue;
+            static const char *dflt[NUM_HISCORES] = { "NEO", "CLV", "PIX", "RAY", "SDL", "ARM", "GPU", "BAT" };
+            bool isDefault = false;
+            for (int d = 0; d < NUM_HISCORES; d++) if (!strcmp(nm, dflt[d])) isDefault = true;
+            if (isDefault) continue;      // don't duplicate the built-in placeholder names
+            HiScore e = { 0 }; snprintf(e.name, 4, "%s", nm); snprintf(e.name2, 4, "%s", (t == 0 || t == 2) ? "???" : "");
+            e.score = sc; e.wave = wv; e.players = (t == 0 || t == 2) ? 2 : 1;
+            InsertSorted(t, e);
         }
     }
     fclose(f);
@@ -59,20 +87,18 @@ static void LoadData(void) {
     S.hkWell = S.hkWell ? 1 : 0; S.hkPowerups = S.hkPowerups ? 1 : 0; S.boP2 = (int)Clamp(S.boP2, 0, 2);
 }
 
-static HiScore *Table(int t) { return t == 1 ? HSB : HS; }
-
 static int HiScoreRank(int table, long score) {
-    HiScore *T = Table(table);
-    for (int i = 0; i < NUM_HISCORES; i++) if (score > T[i].score) return i;
+    for (int i = 0; i < NUM_HISCORES; i++) if (score > HST[table][i].score) return i;
     return -1;
 }
 
-static void InsertHiScore(int table, const char *name, long score, int wave, int players) {
-    HiScore *T = Table(table);
+static void InsertHiScore(int table, const char *name, const char *name2, long score, int wave, int players) {
     int r = HiScoreRank(table, score);
     if (r < 0) return;
-    for (int i = NUM_HISCORES - 1; i > r; i--) T[i] = T[i - 1];
-    snprintf(T[r].name, 4, "%s", name); T[r].score = (int)score; T[r].wave = wave; T[r].players = players;
+    for (int i = NUM_HISCORES - 1; i > r; i--) HST[table][i] = HST[table][i - 1];
+    HiScore *h = &HST[table][r];
+    snprintf(h->name, 4, "%s", name); snprintf(h->name2, 4, "%s", name2 ? name2 : "");
+    h->score = (int)score; h->wave = wave; h->players = players;
     SaveData();
 }
 
@@ -483,7 +509,7 @@ static int scoreHighlight = -1;
 
 static void ScoresUpdate(void) {
     int d = LeftRight();
-    if (d) { A.page = (A.page + 3 + d) % 3; scoreHighlight = -1; }
+    if (d) { A.page = (A.page + 5 + d) % 5; scoreHighlight = -1; }
     if (AnyConfirm() || AnyBack() || AnyPressed(BTN_START)) { PlaySfx(SFX_BACK, 0.6f, 1); scoreHighlight = -1; GoState(ST_TITLE); A.sel = 2; }
 }
 
@@ -494,22 +520,21 @@ static void ScoreTable(HiScore *T, const char *unit, Color accent, int hl) {
         Color c = h ? accent : (i == 0 ? WHITE : C_DIM);
         char buf[32];
         snprintf(buf, sizeof(buf), "%d.", i + 1); Txt(fUI, buf, VW / 2 - 440, y, 44, c, 0);
-        Txt(fUI, T[i].name, VW / 2 - 330, y, 44, c, 0);
-        snprintf(buf, sizeof(buf), "%d", T[i].score); Txt(fUI, buf, VW / 2 + 140, y, 44, c, 2);
-        snprintf(buf, sizeof(buf), "%s %d", unit, T[i].wave); Txt(fUI, buf, VW / 2 + 330, y, 40, c, 2);
-        Txt(fUI, T[i].players == 1 ? "1P" : "2P", VW / 2 + 440, y, 36, ColA(c, 0.8f), 2);
+        if (T[i].name2[0]) Txt(fUI, TextFormat("%s + %s", T[i].name, T[i].name2), VW / 2 - 330, y, 44, c, 0);
+        else Txt(fUI, T[i].name, VW / 2 - 330, y, 44, c, 0);
+        snprintf(buf, sizeof(buf), "%d", T[i].score); Txt(fUI, buf, VW / 2 + 200, y, 44, c, 2);
+        snprintf(buf, sizeof(buf), "%s %d", unit, T[i].wave); Txt(fUI, buf, VW / 2 + 440, y, 40, c, 2);
     }
 }
 
 static void ScoresDraw(void) {
     Dim(0.6f);
     TxtC(fTitle, "HIGH SCORES", VW / 2, 120, 100, WHITE);
-    Color pc[3] = { C_GREEN, C_P2, C_GOLD };
+    Color pc[5] = { C_GREEN, C_P1, C_P2, (Color){ 255, 140, 30, 255 }, C_GOLD };
     Panel((Rectangle){ VW / 2 - 560, 210, 1120, 640 }, pc[A.page]);
-    const char *titles[3] = { "SHOOTER CO-OP", "BREAKOUT", "VERSUS RECORDS" };
+    const char *titles[5] = { "SHOOTER CO-OP", "SHOOTER SOLO", "BREAKOUT CO-OP", "BREAKOUT SOLO", "VERSUS RECORDS" };
     TxtC(fUI, TextFormat("<   %s   >", titles[A.page]), VW / 2, 260, 42, pc[A.page]);
-    if (A.page == 0) ScoreTable(HS, "WAVE", C_GOLD, scoreHighlight);
-    else if (A.page == 1) ScoreTable(HSB, "LVL", C_GOLD, scoreHighlight);
+    if (A.page < 4) ScoreTable(HST[A.page], A.page < 2 ? "WAVE" : "LVL", C_GOLD, scoreHighlight);
     else {
         TxtC(fUI, "SHOOTER VERSUS", VW / 2, 360, 40, WHITE);
         TxtC(fUI, TextFormat("%d MATCHES", VSS.matches), VW / 2, 410, 34, C_DIM);
@@ -522,7 +547,7 @@ static void ScoresDraw(void) {
         TxtC(fBig, TextFormat("%d", HKS.winsP2), VW / 2 + 200, 710, 80, C_P2);
         TxtC(fUI, "WINS", VW / 2, 710, 32, C_DIM);
     }
-    PageDots(3, A.page, 890, pc[A.page]);
+    PageDots(5, A.page, 890, pc[A.page]);
     Footer("LEFT / RIGHT FOR MORE      A TO GO BACK");
 }
 
@@ -705,11 +730,16 @@ static void PlayUpdate(void) {
     }
     if (GameEnded()) {
         bool scored = W.mode == MODE_COOP || W.mode == MODE_BREAKOUT;
-        int table = W.mode == MODE_BREAKOUT ? 1 : 0;
+        int table = (W.mode == MODE_BREAKOUT ? 2 : 0) + (W.pl[1].active ? 0 : 1);
         bool *newHi = W.mode == MODE_BREAKOUT ? &BO.newHi : &W.newHi;
         if (scored && !*newHi && HiScoreRank(table, EndScore()) >= 0) {
             *newHi = true;
             memcpy(A.name, "AAA", 4); A.namePos = 0; A.nameTable = table;
+            memcpy(A.name2, "AAA", 4); A.namePos2 = 0;
+            A.nameTwo = W.pl[1].active;
+            A.nameDone[0] = false;
+            A.nameDone[1] = !W.pl[1].active || W.pl[1].cpu;
+            if (W.pl[1].active && W.pl[1].cpu) memcpy(A.name2, "CPU", 4);
             GoState(ST_NAME);
             return;
         }
@@ -784,8 +814,17 @@ static void PlayDrawOverlay(void) {
         else snprintf(buf, sizeof(buf), "REACHED LEVEL %d      BEST COMBO %d", BO.level, BO.bestCombo);
         TxtC(fUI, buf, VW / 2, 520, 44, ColA(C_DIM, a));
         bool nh = W.mode == MODE_COOP ? W.newHi : BO.newHi;
-        if (nh) TxtC(fUI, "NEW HIGH SCORE", VW / 2, 590, 48, ColA(C_GOLD, a * (0.6f + 0.4f * sinf(A.t * 8))));
-        if (GameEnded() && !W.attract) EndMenu("TRY AGAIN", C_GREEN, 720);
+        if (W.pl[1].active) {
+            int mvp = W.pl[0].score >= W.pl[1].score ? 0 : 1;
+            for (int k = 0; k < 2; k++) {
+                float x = VW / 2 + (k == 0 ? -300 : 300);
+                TxtC(fUI, PlayerName(k), x, 585, 36, ColA(W.pl[k].col, a));
+                TxtC(fBig, TextFormat("%ld", W.pl[k].score), x, 635, 64, ColA(WHITE, a));
+                if (k == mvp && W.pl[0].score != W.pl[1].score) TxtC(fUI, "MVP", x, 545, 34, ColA(C_GOLD, a * (0.7f + 0.3f * sinf(A.t * 6))));
+            }
+            if (nh) TxtC(fUI, "NEW HIGH SCORE", VW / 2, 635, 40, ColA(C_GOLD, a * (0.6f + 0.4f * sinf(A.t * 8))));
+        } else if (nh) TxtC(fUI, "NEW HIGH SCORE", VW / 2, 590, 48, ColA(C_GOLD, a * (0.6f + 0.4f * sinf(A.t * 8))));
+        if (GameEnded() && !W.attract) EndMenu("TRY AGAIN", C_GREEN, 760);
     }
     if (A.paused) {
         Dim(0.6f);
@@ -794,49 +833,77 @@ static void PlayDrawOverlay(void) {
     }
 }
 
-//------------------------------------------------------------------ name entry
+//------------------------------------------------------------------ name entry (two players enter at once in co-op)
 static const char NAME_CHARS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
 
-static void NameUpdate(void) {
+// one player's initials, driven by one device (dev < 0 = any device, used for solo games)
+static bool NameEdit(char *name, int *pos, int dev) {
     int nc = (int)strlen(NAME_CHARS);
-    char *c = &A.name[A.namePos];
+    #define NAV(k) (dev < 0 ? AnyNav(k) : (pads[dev].active && pads[dev].navEv[k]))
+    #define PRS(b) (dev < 0 ? AnyPressed(b) : Pressed(dev, b))
+    char *c = &name[*pos];
     int idx = (int)(strchr(NAME_CHARS, *c) ? strchr(NAME_CHARS, *c) - NAME_CHARS : 0);
-    if (AnyNav(0)) { idx = (idx + 1) % nc; PlaySfx(SFX_MOVE, 0.5f, 1); }
-    if (AnyNav(1)) { idx = (idx + nc - 1) % nc; PlaySfx(SFX_MOVE, 0.5f, 1); }
+    if (NAV(0)) { idx = (idx + 1) % nc; PlaySfx(SFX_MOVE, 0.5f, 1); }
+    if (NAV(1)) { idx = (idx + nc - 1) % nc; PlaySfx(SFX_MOVE, 0.5f, 1); }
     *c = NAME_CHARS[idx];
-    if (AnyNav(2) && A.namePos > 0) { A.namePos--; PlaySfx(SFX_MOVE, 0.5f, 1.2f); }
-    if (AnyNav(3) && A.namePos < 2) { A.namePos++; PlaySfx(SFX_MOVE, 0.5f, 1.2f); }
-    if (AnyBack() && A.namePos > 0) { A.namePos--; PlaySfx(SFX_BACK, 0.5f, 1); }
-    if (AnyConfirm() || AnyPressed(BTN_START)) {
-        if (A.namePos < 2 && !AnyPressed(BTN_START)) { A.namePos++; PlaySfx(SFX_SELECT, 0.5f, 1); }
-        else {
-            A.name[3] = 0;
-            long sc = EndScore();
-            int wave = W.mode == MODE_BREAKOUT ? BO.level : W.wave;
-            int players = W.pl[1].active ? 2 : 1;
-            int table = A.nameTable;
-            scoreHighlight = HiScoreRank(table, sc);
-            InsertHiScore(table, A.name, sc, wave, players);
-            PlaySfx(SFX_LIFE, 0.6f, 1);
-            StartAttract(A.attractMode + 1);
-            GoState(ST_SCORES); A.page = table;
-        }
+    if (NAV(2) && *pos > 0) { (*pos)--; PlaySfx(SFX_MOVE, 0.5f, 1.2f); }
+    if (NAV(3) && *pos < 2) { (*pos)++; PlaySfx(SFX_MOVE, 0.5f, 1.2f); }
+    if (PRS(BTN_B) && *pos > 0) { (*pos)--; PlaySfx(SFX_BACK, 0.5f, 1); }
+    if (PRS(BTN_A) || PRS(BTN_START)) {
+        if (*pos < 2 && !PRS(BTN_START)) { (*pos)++; PlaySfx(SFX_SELECT, 0.5f, 1); }
+        else { name[3] = 0; PlaySfx(SFX_SELECT, 0.6f, 1.3f); return true; }
     }
+    return false;
+    #undef NAV
+    #undef PRS
+}
+
+static void NameUpdate(void) {
+    if (!A.nameTwo) {
+        if (NameEdit(A.name, &A.namePos, -1)) A.nameDone[0] = true;
+    } else {
+        int d0 = W.pl[0].dev, d1 = W.pl[1].dev;
+        if (!A.nameDone[0] && NameEdit(A.name, &A.namePos, d0 >= 0 ? d0 : -1)) A.nameDone[0] = true;
+        if (!A.nameDone[1] && NameEdit(A.name2, &A.namePos2, d1)) A.nameDone[1] = true;
+    }
+    if (A.nameDone[0] && A.nameDone[1]) {
+        A.name[3] = 0; A.name2[3] = 0;
+        long sc = EndScore();
+        int wave = W.mode == MODE_BREAKOUT ? BO.level : W.wave;
+        int table = A.nameTable;
+        scoreHighlight = HiScoreRank(table, sc);
+        InsertHiScore(table, A.name, A.nameTwo ? A.name2 : "", sc, wave, A.nameTwo ? 2 : 1);
+        PlaySfx(SFX_LIFE, 0.6f, 1);
+        StartAttract(A.attractMode + 1);
+        GoState(ST_SCORES); A.page = table;
+    }
+}
+
+static void NameBoxes(const char *name, int pos, bool done, float cx, Color col, const char *who) {
+    TxtC(fUI, who, cx, 520, 40, col);
+    for (int i = 0; i < 3; i++) {
+        float x = cx + (i - 1) * 150;
+        char ch[2] = { name[i], 0 };
+        bool sel = i == pos && !done;
+        Panel((Rectangle){ x - 60, 570, 120, 150 }, done ? col : (sel ? C_GOLD : C_DIM));
+        TxtC(fTitle, ch[0] == ' ' ? "_" : ch, x, 650, 110, done ? col : (sel ? C_GOLD : WHITE));
+        if (sel) { TxtC(fUI, "^", x, 555, 40, C_GOLD); TxtC(fUI, "v", x, 740, 40, C_GOLD); }
+    }
+    if (done) TxtC(fUI, "READY", cx, 790, 36, col);
 }
 
 static void NameDraw(void) {
     Dim(0.7f);
-    BigCenter("NEW HIGH SCORE", 250, 110, C_GOLD, 1, 1);
+    BigCenter(A.nameTwo ? "NEW TEAM HIGH SCORE" : "NEW HIGH SCORE", 230, 100, C_GOLD, 1, 1);
     char buf[32]; snprintf(buf, sizeof(buf), "%ld", EndScore());
-    TxtC(fBig, buf, VW / 2, 400, 100, WHITE);
-    TxtC(fUI, "ENTER YOUR INITIALS", VW / 2, 500, 40, C_DIM);
-    for (int i = 0; i < 3; i++) {
-        float x = VW / 2 + (i - 1) * 150;
-        char ch[2] = { A.name[i], 0 };
-        bool sel = i == A.namePos;
-        Panel((Rectangle){ x - 60, 560, 120, 150 }, sel ? C_GOLD : C_DIM);
-        TxtC(fTitle, ch[0] == ' ' ? "_" : ch, x, 640, 110, sel ? C_GOLD : WHITE);
-        if (sel) { TxtC(fUI, "^", x, 545, 40, C_GOLD); TxtC(fUI, "v", x, 730, 40, C_GOLD); }
+    TxtC(fBig, buf, VW / 2, 380, 100, WHITE);
+    if (!A.nameTwo) {
+        TxtC(fUI, "ENTER YOUR INITIALS", VW / 2, 470, 40, C_DIM);
+        NameBoxes(A.name, A.namePos, false, VW / 2, C_P1, "");
+    } else {
+        TxtC(fUI, "EACH PLAYER ENTERS THEIR OWN INITIALS", VW / 2, 470, 36, C_DIM);
+        NameBoxes(A.name, A.namePos, A.nameDone[0], VW / 2 - 420, C_P1, TextFormat("CYAN  %ld", W.pl[0].score));
+        NameBoxes(A.name2, A.namePos2, A.nameDone[1], VW / 2 + 420, C_P2, TextFormat("MAGENTA  %ld", W.pl[1].score));
     }
-    Footer("UP / DOWN TO CHANGE LETTER      A TO CONFIRM      START TO SAVE");
+    Footer("UP / DOWN TO CHANGE LETTER      A TO CONFIRM      START TO FINISH");
 }

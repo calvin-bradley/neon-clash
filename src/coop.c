@@ -228,7 +228,7 @@ static void TetherUpdate(float dt) {
             e->hp -= (e->type == E_WELL ? 1.5f : 3.0f) * dt; e->hitFlash = 0.6f;
             if (frand() < 0.4f) Emit(PK_SPARK, e->pos, VAng(frange(0, 6.28f), frange(150, 400)), 0.25f, 2, ColLerp(C_P1, C_P2, t / len), 4);
             if (W.tetherZap <= 0) { W.tetherZap = 0.12f; PlaySfx(SFX_ZAP, 0.25f, frange(0.9f, 1.2f)); }
-            if (e->hp <= 0) KillEnemy(e, 0);
+            if (e->hp <= 0) KillEnemy(e, -2);
         }
     }
 }
@@ -299,7 +299,7 @@ static void DownedUpdate(Player *p, float dt) {
             Burst(p->pos, 40, 100, 500, C_GREEN, 0.7f, PK_SPARK);
             GridForce(p->pos, 20, 250);
             AddText(V2(p->pos.x, p->pos.y - 70), "REVIVED", C_GREEN, 44, 1.4f);
-            W.score += 1000;
+            W.score += 1000; CreditScore(mate->idx, 1000);
             Rumble(p->dev, 0.3f, 0.6f, 200); Rumble(mate->dev, 0.3f, 0.6f, 200);
             return;
         }

@@ -220,6 +220,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(testScenario, "settings")) A.state = ST_SETTINGS;
         else if (!strcmp(testScenario, "howto")) { A.state = ST_HOWTO; A.page = startWave - 1; }
         else if (!strcmp(testScenario, "scores")) { A.state = ST_SCORES; A.page = startWave - 1; }
+        else if (!strcmp(testScenario, "name2")) { StartCoop(true, false); W.pl[0].score = 54210; W.pl[1].score = 41790; W.score = 96000; W.wave = 7; A.state = ST_NAME; A.nameTwo = true; memcpy(A.name, "CLV", 4); memcpy(A.name2, "AAA", 4); A.nameDone[0] = true; A.namePos2 = 1; A.nameTable = 0; }
         else if (!strcmp(testScenario, "jukebox")) A.state = ST_JUKEBOX;
     }
 

@@ -323,7 +323,7 @@ static void DrawHudVersus(void) {
 }
 
 
-static long BestScore(void) { return HS[0].score; }
+static long BestScore(void) { return HST[W.pl[1].active ? 0 : 1][0].score; }
 
 static void DrawHudCoop(void) {
     char buf[64];
@@ -348,6 +348,7 @@ static void DrawHudCoop(void) {
         float y = kk == 0 ? 40 : 84;
         snprintf(buf, sizeof(buf), "%s%s", PlayerName(kk), p->cpu ? " CPU" : "");
         Txt(fUI, buf, VW - 640, y, 30, p->col, 0);
+        if (W.pl[1].active) Txt(fUI, TextFormat("%ld", p->score), VW - 664, y, 30, WHITE, 2);
         float px = VW - 640 + TxtW(fUI, buf, 30) + 22;
         for (int h = 0; h < (int)p->maxHp; h++) {
             Rectangle pip = { px + h * 26, y - 9, 20, 18 };

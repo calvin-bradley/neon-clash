@@ -22,6 +22,7 @@ static void DownedUpdate(Player *p, float dt);
 static void DownPlayer(Player *v);
 static void BuildCoopMap(int m, float rise);
 static const char *CoopMapName(int m);
+static void CreditScore(int k, long pts);
 static void HockeyStep(float dt, float realDt);     // hockey.c
 static void BreakoutStep(float dt, float realDt);   // breakout.c
 
@@ -543,7 +544,7 @@ static void ApplyPowerUp(Player *p, int type) {
         case PU_NOVA: NovaBomb(p); break;
         case PU_REPAIR:
             if (p->hp < p->maxHp) { p->hp = fminf(p->maxHp, p->hp + 2); PlaySfx(SFX_HEAL, 0.6f, 1); Burst(p->pos, 24, 80, 300, C_GREEN, 0.6f, PK_DOT); }
-            else { W.score += 500L * W.mult; AddText(V2(p->pos.x, p->pos.y - 70), "+500", C_GREEN, 34, 1.0f); }
+            else { W.score += 500L * W.mult; CreditScore(p->idx, 500L * W.mult); AddText(V2(p->pos.x, p->pos.y - 70), "+500", C_GREEN, 34, 1.0f); }
             break;
     }
 }
@@ -606,11 +607,20 @@ static Player *NearestPlayer(Vector2 p, float *outD) {
     return best;
 }
 
+// credit points to a player (-2 = split between both, -1 = nobody)
+static void CreditScore(int k, long pts) {
+    if (k == -2) {
+        if (W.pl[1].active) { W.pl[0].score += pts / 2; W.pl[1].score += pts - pts / 2; }
+        else W.pl[0].score += pts;
+    } else if (k >= 0 && k < 2) W.pl[k].score += pts;
+}
+
 static void KillEnemy(Enemy *e, int killer) {
     if (!e->active) return;
     e->active = false;
     long pts = (long)e->score * W.mult;
     W.score += pts; W.waveKills++;
+    CreditScore(killer, pts);
     if (killer >= 0 && killer < 2) W.pl[killer].kills++;
     float sc = e->radius / 22.0f;
     Explosion(e->pos, E_COL[e->type], 0.55f * sc + 0.2f);
@@ -1055,7 +1065,7 @@ static void CoopPhaseUpdate(float dt, float realDt) {
             if (W.toSpawn <= 0 && CountEnemies() == 0) {
                 W.phase = PH_WAVECLEAR; W.phaseT = 0;
                 long bonus = 1000L * W.wave;
-                W.score += bonus;
+                W.score += bonus; CreditScore(-2, bonus);
                 char buf[40]; snprintf(buf, sizeof(buf), "WAVE BONUS %ld", bonus);
                 AddText(V2(ACX, ACY + 60), buf, C_GOLD, 48, 2.0f);
                 PlaySfx(SFX_POWERUP, 0.6f, 0.8f);

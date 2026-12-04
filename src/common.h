@@ -86,14 +86,15 @@ typedef struct {
     int boP2;               // 0 human 1 cpu 2 solo
 } Settings;
 
-typedef struct { char name[4]; int score; int wave; int players; } HiScore;
+typedef struct { char name[4]; char name2[4]; int score; int wave; int players; } HiScore;
 #define NUM_HISCORES 8
 
 typedef struct { int matches, winsP1, winsP2, bestStreak; } VsStats;
 
 static Settings S = { 7, 8, 2, 2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 0 };
-static HiScore HS[NUM_HISCORES];    // shooter co-op
-static HiScore HSB[NUM_HISCORES];   // breakout
+// high score tables: 0 shooter co-op, 1 shooter solo, 2 breakout co-op, 3 breakout solo
+#define NUM_TABLES 4
+static HiScore HST[NUM_TABLES][NUM_HISCORES];
 static VsStats VSS;                 // shooter versus
 static VsStats HKS;                 // air hockey
 
@@ -169,6 +170,7 @@ typedef struct {
     PadRaw in, inPrev;
     AIState ai;
     int roundWins;
+    long score;             // this player's own points in the co-op games
     // co-op: health, downed and revive
     bool downed, out;
     float downT, reviveT, healT;
@@ -261,7 +263,8 @@ typedef struct {
     float cpuMs, frameMs; double frameStart;
     int autoFrames; double autoAccum, autoCpu;
     float musicIntensity;
-    int nameTable;          // 0 shooter co-op, 1 breakout
+    int nameTable;          // high score table being entered
+    char name2[4]; int namePos2; bool nameDone[2]; bool nameTwo;
     int page;               // how-to / scores page
     int gameSel;            // game picker
     float attractT; int attractMode;
