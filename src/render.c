@@ -42,7 +42,14 @@ static void DrawWallEdges(void) {
         if (hot > 0) Glow(V2(r.x + r.width / 2, r.y + r.height / 2), fmaxf(r.width, r.height) * 1.6f, ColA(c, 0.3f * hot));
         Rectangle in = { r.x + 9, r.y + 9, r.width - 18, r.height - 18 };
         if (in.width > 4 && in.height > 4) DrawRectangleLinesEx(in, 1.5f, ColA(c, 0.35f * wl->rise));
-        if (wl->moveAmp > 0) {   // shifting walls get chevrons along their travel axis
+        if (wl->moveAmp > 0 && wl->moveAxis == 2) {   // orbiting blocks leave a short comet trail
+            float th = W.time * 2 * PI * wl->moveFreq + wl->movePhase, dir = wl->moveFreq > 0 ? -1.0f : 1.0f;
+            for (int k = 1; k <= 5; k++) {
+                float t2 = th + dir * k * 0.06f;
+                Glow(V2(ACX + cosf(t2) * wl->moveAmp, ACY + sinf(t2) * wl->moveAmp2), 40 - k * 5, ColA(c, 0.25f - k * 0.04f));
+            }
+        }
+        if (wl->moveAmp > 0 && wl->moveAxis < 2) {   // shifting walls get chevrons along their travel axis
             Vector2 cc = V2(r.x + r.width / 2, r.y + r.height / 2);
             float ph = fmodf(A.t * 2, 1);
             for (int s = -1; s <= 1; s += 2) {
@@ -112,8 +119,66 @@ static void DrawEnemy(Enemy *e) {
         Glow(e->pos, r * 3, ColA(c, 0.3f * (1 - k)));
         return;
     }
-    Glow(e->pos, r * 4.5f, ColA(c, 0.28f));
+    if (e->type != E_BOSS) Glow(e->pos, r * 4.5f, ColA(c, 0.28f));
+    if (e->elite) {   // gold crown ring marks the tough ones
+        NeonCircle(e->pos, r * 1.55f, C_GOLD, 0.55f + 0.25f * sinf(e->t * 6), 18);
+        for (int k = 0; k < 3; k++) { float a = e->t * 2 + k * 2.094f; QDiscV(Vector2Add(e->pos, VAng(a, r * 1.55f)), 4, C_GOLD); }
+    }
     switch (e->type) {
+        case E_CHARGER: {
+            Vector2 sh[4] = { { 1.3f, 0 }, { -0.6f, -0.9f }, { -0.2f, 0 }, { -0.6f, 0.9f } };
+            if (e->state == 1) {   // wind-up: flashing lane shows where it will go
+                float blink = fmodf(e->stateT * 12, 1) < 0.5f ? 1 : 0.35f;
+                Vector2 nrm; float dist = fminf(Raycast(e->pos, e->aimDir, &nrm), 600);
+                Vector2 end = Vector2Add(e->pos, Vector2Scale(e->aimDir, dist));
+                QLine(e->pos, end, r * 2.0f, ColA(c, 0.10f * blink));
+                QLine(e->pos, end, 2, ColA(c, 0.6f * blink));
+                c = ColLerp(c, WHITE, 0.5f * blink);
+            }
+            NeonPoly(sh, 4, e->pos, e->angle, r, c, 1);
+            NeonPoly(sh, 4, e->pos, e->angle, r * 0.45f, WHITE, e->state == 2 ? 1 : 0.5f);
+        } break;
+        case E_SNIPER: {
+            if (e->state == 1) {
+                Vector2 nrm; float dist = Raycast(e->pos, e->aimDir, &nrm);
+                Vector2 end = Vector2Add(e->pos, Vector2Scale(e->aimDir, dist));
+                bool locked = e->stateT < 0.3f;
+                float k = 1 - e->stateT / 1.2f;
+                Color lc = locked ? (Color){ 255, 40, 40, 255 } : (Color){ 255, 80, 80, 255 };
+                float a = locked ? (fmodf(e->stateT * 30, 1) < 0.5f ? 1 : 0.5f) : 0.25f + 0.4f * k;
+                QLine(e->pos, end, locked ? 3.5f : 1.6f, ColA(lc, a));
+                Glow(end, 30, ColA(lc, a * 0.8f));
+            }
+            Vector2 dm[4] = { { 1.4f, 0 }, { 0, -0.6f }, { -0.9f, 0 }, { 0, 0.6f } };
+            NeonPoly(dm, 4, e->pos, e->angle, r, c, 1);
+            NeonCircle(e->pos, r * 0.3f, (Color){ 255, 50, 50, 255 }, 1, 10);
+        } break;
+        case E_BOSS: {
+            float pulse = 1 + 0.04f * sinf(e->t * 4);
+            Glow(e->pos, r * 5, ColA(c, 0.35f));
+            Vector2 oct[8]; for (int k = 0; k < 8; k++) oct[k] = VAng(k * PI / 4, 1);
+            NeonPoly(oct, 8, e->pos, e->angle, r * pulse, c, 1);
+            Vector2 tri[3]; for (int k = 0; k < 3; k++) tri[k] = VAng(k * 2 * PI / 3, 1);
+            NeonPoly(tri, 3, e->pos, -e->angle * 2, r * 0.62f, ColLerp(c, WHITE, 0.3f), 0.9f);
+            NeonPoly(tri, 3, e->pos, e->angle * 3 + PI, r * 0.36f, WHITE, 0.7f);
+            QDiscV(e->pos, r * 0.16f, ColLerp(c, WHITE, 0.6f + 0.4f * sinf(e->t * 9)));
+            // shield: three arcs with gaps you shoot through
+            float sr = r + 20;
+            for (int s = 0; s < 3; s++) {
+                float a0 = e->shield + s * 2 * PI / 3, a1 = a0 + (2 * PI / 3) * 0.68f;
+                int segs = 10;
+                for (int k = 0; k < segs; k++) {
+                    float t0 = a0 + (a1 - a0) * k / segs, t1 = a0 + (a1 - a0) * (k + 1) / segs;
+                    Vector2 p0 = Vector2Add(e->pos, VAng(t0, sr)), p1 = Vector2Add(e->pos, VAng(t1, sr));
+                    QLine(p0, p1, 14, ColA(c, 0.18f)); QLine(p0, p1, 4, c); QLine(p0, p1, 1.5f, WHITE);
+                }
+            }
+            if (e->state == 3 && e->stateT > 0) {
+                float blink = fmodf(e->stateT * 10, 1) < 0.5f ? 1 : 0.3f;
+                Vector2 nrm; float dist = Raycast(e->pos, e->aimDir, &nrm);
+                QLine(e->pos, Vector2Add(e->pos, Vector2Scale(e->aimDir, dist)), r * 2, ColA(c, 0.12f * blink));
+            }
+        } break;
         case E_DRIFTER: {
             Vector2 d[4] = { { 0, -1 }, { 0.75f, 0 }, { 0, 1 }, { -0.75f, 0 } };
             NeonPoly(d, 4, e->pos, e->angle, r, c, 1);
@@ -326,6 +391,19 @@ static void DrawHudVersus(void) {
 static long BestScore(void) { return HST[W.pl[1].active ? 0 : 1][0].score; }
 
 static void DrawHudCoop(void) {
+    for (int b = 0; b < MAX_ENEMIES; b++) {
+        Enemy *e = &W.en[b];
+        if (!e->active || e->type != E_BOSS || e->spawnT > 0) continue;
+        float k = Clamp(e->hp / e->maxHp, 0, 1);
+        float w = 900, x = VW / 2 - w / 2, y = AT + 26;
+        Color bc = E_COL[E_BOSS];
+        QLine(V2(x, y), V2(x + w, y), 14, ColA(bc, 0.18f));
+        QLine(V2(x, y), V2(x + w * k, y), 10, ColLerp(bc, WHITE, e->hitFlash * 0.6f));
+        QLine(V2(x, y), V2(x + w * k, y), 3, WHITE);
+        Txt(fUI, "OVERMIND", x - 24, y - 15, 30, ColA(bc, 0.9f), 2);
+        break;
+    }
+
     char buf[64];
     snprintf(buf, sizeof(buf), "%ld", W.score);
     TxtC(fBig, buf, VW / 2, 46, 76, WHITE);
@@ -402,7 +480,10 @@ static void DrawPhaseOverlay(void) {
             TxtC(fUI, CoopMapName(W.map), VW / 2, ACY + 30, 52, ColA(W.accentTarget, a));
             const char *sub = NULL;
             bool two = W.pl[1].active;
-            if (W.wave % 5 == 0) sub = "SWARM INCOMING";
+            if (BossWave(W.wave)) sub = "BOSS: THE OVERMIND - SHOOT THROUGH THE GAPS";
+            else if (W.wave % 5 == 0) sub = "SWARM INCOMING";
+            else if (W.wave == 5) sub = "NEW: CHARGERS - WATCH FOR THE FLASH, THEN MOVE";
+            else if (W.wave == 8) sub = "NEW: SNIPERS - GET OUT OF THE RED LINE";
             else if (W.wave == 2) sub = "NEW: DODGERS - THEY SIDESTEP YOUR SHOTS";
             else if (W.wave == 3) sub = "NEW: SPLITTERS - BREAK INTO THREE";
             else if (W.wave == 4) sub = "NEW: GUNNERS - THEY SHOOT BACK";

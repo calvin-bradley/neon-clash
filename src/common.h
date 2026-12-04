@@ -14,7 +14,7 @@
 #include <time.h>
 
 #define GAME_TITLE   "NEON CLASH"
-#define GAME_VERSION "1.1"
+#define GAME_VERSION "1.2"
 
 // Virtual resolution. Everything is laid out in this space.
 #define VW 1920
@@ -84,14 +84,15 @@ typedef struct {
     int music;              // 0 auto, 1..NUM_TRACKS fixed track, NUM_TRACKS+1 shuffle, NUM_TRACKS+2 my music
     int hkP2, hkFirstTo, hkPucks, hkWell, hkPowerups;
     int boP2;               // 0 human 1 cpu 2 solo
+    int coopDiff;           // 0 casual 1 normal 2 hard 3 insane
 } Settings;
 
-typedef struct { char name[4]; char name2[4]; int score; int wave; int players; } HiScore;
+typedef struct { char name[4]; char name2[4]; int score; int wave; int players; int diff; } HiScore;
 #define NUM_HISCORES 8
 
 typedef struct { int matches, winsP1, winsP2, bestStreak; } VsStats;
 
-static Settings S = { 7, 8, 2, 2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 0 };
+static Settings S = { 7, 8, 2, 2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 0, 1 };
 // high score tables: 0 shooter co-op, 1 shooter solo, 2 breakout co-op, 3 breakout solo
 #define NUM_TABLES 4
 static HiScore HST[NUM_TABLES][NUM_HISCORES];
@@ -188,20 +189,21 @@ typedef struct {
     Color col;
 } Bullet;
 
-enum { E_DRIFTER, E_SEEKER, E_DODGER, E_SPLITTER, E_MINI, E_GUNNER, E_WELL, E_COUNT };
+enum { E_DRIFTER, E_SEEKER, E_DODGER, E_SPLITTER, E_MINI, E_GUNNER, E_WELL, E_CHARGER, E_SNIPER, E_BOSS, E_COUNT };
 typedef struct {
     bool active;
     int type;
     Vector2 pos, vel;
     float hp, maxHp, radius, t, spawnT, angle, hitFlash, fireCD, dodgeCD;
     int score;
+    int state; float stateT, shield; bool elite; Vector2 aimDir;
 } Enemy;
 
 typedef struct { bool active; Vector2 pos; int type; float life, t; } PowerUp;
 typedef struct {
     Rectangle r, base;      // current and resting rectangle
     float rise;             // 0 sunk into the grid .. 1 fully up (solid above 0.5)
-    float moveAmp, moveFreq, movePhase; int moveAxis;
+    float moveAmp, moveAmp2, moveFreq, movePhase; int moveAxis;   // axis 0 x, 1 y, 2 orbit round the centre
 } Wall;
 
 enum { MODE_VS, MODE_COOP, MODE_HOCKEY, MODE_BREAKOUT };
@@ -232,6 +234,7 @@ typedef struct {
     bool newHi;
     int map, nextMap, mapPhase; float mapT;   // co-op map rotation (mapPhase 0 idle, 1 sinking, 2 rising)
     bool zoneMap; float tetherZap;
+    bool bossSpawned; int bossVolley;
     Color accentTarget;
     int track;              // music track for this mode/map
     // juice

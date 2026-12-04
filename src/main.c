@@ -133,8 +133,8 @@ static int DesiredTrack(float dt) {
     }
     if (!InGame()) return 1;
     switch (W.mode) {
-        case MODE_VS: { int t[NUM_ARENAS] = { 0, 4, 5, 3, 0 }; return t[W.arena]; }
-        case MODE_COOP: return (W.wave % 5 == 0) ? 6 : W.track;
+        case MODE_VS: { int t[NUM_ARENAS] = { 0, 4, 5, 3, 0, 2, 7 }; return t[W.arena]; }
+        case MODE_COOP: return BossWave(W.wave) ? 3 : (W.wave % 5 == 0) ? 6 : W.track;
         case MODE_HOCKEY: return 2;
         case MODE_BREAKOUT: return W.track;
     }
@@ -156,6 +156,7 @@ static void AutoScale(float dt) {
     }
 }
 
+static int testMap = -1;
 int main(int argc, char **argv) {
     const char *testScenario = NULL; const char *shotPrefix = "shot";
     int startWave = 1, firstTo = 3;
@@ -164,10 +165,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--test") && i + 2 < argc) { A.testMode = true; A.testFrames = atoi(argv[++i]); testScenario = argv[++i]; A.windowed = true; }
         else if (!strcmp(argv[i], "--prefix") && i + 1 < argc) shotPrefix = argv[++i];
         else if (!strcmp(argv[i], "--wave") && i + 1 < argc) startWave = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--map") && i + 1 < argc) testMap = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--first") && i + 1 < argc) firstTo = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shots") && i + 1 < argc) A.testShotEvery = atoi(argv[++i]);
     }
     srand((unsigned)time(NULL));
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--music-preview")) { RenderMusicPreview("music_preview.wav", 16); return 0; }
     LoadData();
     A.autoScale = 1.0f;
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -202,7 +205,7 @@ int main(int argc, char **argv) {
     if (A.testMode) {
         if (!strcmp(testScenario, "coop")) {
             S.coopP2 = 1; StartCoop(true, true); W.pl[0].cpu = true; W.pl[0].ai.diff = 2;
-            if (startWave > 1) { W.wave = startWave - 1; BuildCoopMap(PickCoopMap(startWave), 1); StartWave(startWave); }
+            if (startWave > 1 || testMap >= 0) { W.wave = startWave - 1; BuildCoopMap(testMap >= 0 ? testMap : PickCoopMap(startWave), 1); StartWave(startWave); }
             A.state = ST_PLAY;
         } else if (!strcmp(testScenario, "revive")) {
             StartCoop(true, true); W.pl[0].cpu = true; W.pl[0].ai.diff = 2; A.state = ST_PLAY;
@@ -222,6 +225,31 @@ int main(int argc, char **argv) {
         else if (!strcmp(testScenario, "scores")) { A.state = ST_SCORES; A.page = startWave - 1; }
         else if (!strcmp(testScenario, "name2")) { StartCoop(true, false); W.pl[0].score = 54210; W.pl[1].score = 41790; W.score = 96000; W.wave = 7; A.state = ST_NAME; A.nameTwo = true; memcpy(A.name, "CLV", 4); memcpy(A.name2, "AAA", 4); A.nameDone[0] = true; A.namePos2 = 1; A.nameTable = 0; }
         else if (!strcmp(testScenario, "jukebox")) A.state = ST_JUKEBOX;
+    }
+
+    if (A.testMode && !strcmp(testScenario, "sim")) {
+        // balance check: two CPUs play co-op with no rendering, several runs per difficulty
+        int runs = firstTo > 0 ? firstTo : 4;
+        for (int d = 0; d < 4; d++) {
+            int tot = 0, best = 0, worst = 999; long sc = 0; int bossKills = 0;
+            for (int r = 0; r < runs; r++) {
+                S.coopDiff = d; srand(1234 + r * 77 + d);
+                StartCoop(true, true); W.pl[0].cpu = true; W.pl[0].ai.diff = (d == 0 ? 2 : 1);
+                A.state = ST_PLAY;
+                int f = 0, lastWave = 0; bool bossSeen = false;
+                while (f < A.testFrames && W.phase != PH_GAMEOVER) {
+                    WorldStep(FDT); f++;
+                    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].type == E_BOSS) bossSeen = true;
+                    if (W.wave != lastWave) { if (bossSeen && BossWave(lastWave)) bossKills++; bossSeen = false; lastWave = W.wave; }
+                }
+                tot += W.wave; sc += W.score; if (W.wave > best) best = W.wave; if (W.wave < worst) worst = W.wave;
+                printf("  %s run %d: wave %d score %ld  (%s, %.1f min)\n", DIFF_NAMES[d], r, W.wave, W.score, W.phase == PH_GAMEOVER ? "dead" : "still alive", f / 3600.0f);
+            }
+            printf("%s: avg wave %.1f  best %d  worst %d  avg score %ld  bosses beaten %d\n", DIFF_NAMES[d], (float)tot / runs, best, worst, sc / runs, bossKills);
+            fflush(stdout);
+        }
+        CloseWindow();
+        return 0;
     }
 
     FILE *vid = NULL;
@@ -254,8 +282,15 @@ int main(int argc, char **argv) {
             if (frame == 350) { PlaySfx(SFX_SELECT, 0.6f, 1); StartHockey(true, 3, 7, 2, true, true); W.attract = false; W.pl[0].ai.diff = 2; W.pl[1].ai.diff = 2; A.state = ST_PLAY; }
             if (frame == 1500) { StartBreakout(true, 1); W.attract = false; StartBreakoutLevel(6); A.state = ST_PLAY; }
             if (frame == 2700) {
+                S.coopDiff = 2;
                 StartCoop(true, true); W.pl[0].cpu = true; W.pl[0].ai.diff = 2;
-                W.wave = 8; BuildCoopMap(CM_CORRIDORS, 1); StartWave(9); W.score = 86400; W.mult = 5;
+                W.wave = 8; BuildCoopMap(CM_ORBIT, 1); StartWave(9); W.score = 86400; W.mult = 5;
+                A.state = ST_PLAY;
+            }
+            if (frame == 3900) {
+                long keep = W.score;
+                StartCoop(true, true); W.pl[0].cpu = true; W.pl[0].ai.diff = 2;
+                W.wave = 9; BuildCoopMap(CM_OPEN, 1); StartWave(10); W.score = keep; W.mult = 3;
                 A.state = ST_PLAY;
             }
         } else {

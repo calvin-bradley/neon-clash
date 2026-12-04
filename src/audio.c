@@ -242,6 +242,9 @@ static void PlaySfx(int id, float vol, float pitch) {
 //------------------------------------------------------------------ music sequencer
 // Each track is a small song definition played by the same live synth: tempo, chords, bass and
 // arp patterns and drum masks. Intensity (0 menu, 1 play, 2 intense) brings layers in and out.
+enum { LEAD_SAWSQ, LEAD_PULSE, LEAD_BELL, LEAD_SUPERSAW, LEAD_FLUTE, LEAD_PLUCK };
+#define H 98      // hold the previous note
+#define R 99      // rest
 typedef struct {
     const char *name;
     float bpm;
@@ -252,6 +255,9 @@ typedef struct {
     signed char arp[16];                        // chord tone 0..2, 3 = root up an octave, -1 rest
     float arpPw, arpLevel, padLevel, bassLevel, leadLevel, cutoff;
     bool drumsAlways;                           // kick/hats play even at menu intensity
+    int tonic;                                  // midi note the melody is written against
+    int leadType; float leadFrom, glide, vib;   // lead instrument, intensity it comes in at
+    signed char mel[4][16];                     // the tune: semitones from tonic, H hold, R rest
 } Song;
 
 #define NUM_TRACKS 8
@@ -259,36 +265,78 @@ static const Song SONGS[NUM_TRACKS] = {
     { "NEON DRIVE", 122, { { 57, 60, 64 }, { 53, 57, 60 }, { 55, 60, 64 }, { 55, 59, 62 } }, { 45, 41, 48, 43 },
       0x1111, 0x1010, 0x4444, 0xAAAA,
       { 0, -1, 0, -1, 0, -1, 12, -1, 0, -1, 0, -1, 0, -1, 12, -1 },
-      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 1, 3 }, 0.30f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false },
+      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 1, 3 }, 0.30f, 0.8f, 1.0f, 1.0f, 1.0f, 1.0f, false,
+      69, LEAD_SAWSQ, 0.8f, 1, 0.006f,
+      { { 0, H, H, 3, H, H, 7, H, 12, H, H, 10, H, 7, H, H },
+        { 8, H, H, 7, H, H, 5, H, 3, H, H, H, R, R, 0, 3 },
+        { 7, H, H, 3, H, H, 7, H, 10, H, 12, H, 10, H, 7, H },
+        { 10, H, H, 7, H, H, 5, H, 2, H, H, H, R, R, R, R } } },
     { "MIDNIGHT GRID", 92, { { 57, 62, 65 }, { 58, 62, 65 }, { 57, 60, 65 }, { 55, 60, 64 } }, { 38, 46, 41, 48 },
       0x0401, 0x0100, 0x5555, 0x0000,
       { 0, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, 7, -1, -1, -1 },
-      { 0, -1, 1, -1, 2, -1, 3, -1, 2, -1, 1, -1, 0, -1, 2, -1 }, 0.50f, 0.8f, 1.6f, 0.8f, 0.7f, 0.7f, true },
+      { 0, -1, 1, -1, 2, -1, 3, -1, 2, -1, 1, -1, 0, -1, 2, -1 }, 0.50f, 0.6f, 1.6f, 0.8f, 0.9f, 0.7f, true,
+      74, LEAD_FLUTE, 0.0f, 1, 0.012f,
+      { { 7, H, H, H, H, H, 5, H, 3, H, H, H, H, H, R, R },
+        { 3, H, H, H, 2, H, 0, H, -2, H, H, H, H, H, R, R },
+        { 0, H, H, H, H, H, 3, H, 7, H, H, H, H, H, 5, H },
+        { 2, H, H, H, H, H, -2, H, 0, H, H, H, H, H, H, H } } },
     { "OVERCLOCK", 140, { { 55, 59, 64 }, { 55, 60, 64 }, { 55, 59, 62 }, { 54, 57, 62 } }, { 40, 36, 43, 38 },
       0x1111, 0x1010, 0xFFFF, 0x4444,
       { 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12 },
-      { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 3, 2, 1, 0 }, 0.25f, 0.9f, 0.8f, 1.1f, 1.0f, 1.2f, false },
+      { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 3, 2, 1, 0 }, 0.25f, 0.5f, 0.8f, 1.1f, 0.9f, 1.2f, false,
+      64, LEAD_PULSE, 0.8f, 0, 0.0f,
+      { { 0, R, 7, R, 12, R, 7, R, 0, R, 7, R, 15, R, 14, 12 },
+        { 8, R, 12, R, 15, R, 12, R, 8, R, 12, R, 17, R, 15, 12 },
+        { 3, R, 10, R, 15, R, 10, R, 3, R, 10, R, 19, R, 17, 15 },
+        { 10, R, 14, R, 17, R, 14, R, 10, H, H, H, 12, R, 14, R } } },
     { "SINGULARITY", 108, { { 55, 60, 63 }, { 56, 60, 63 }, { 56, 60, 65 }, { 55, 59, 62 } }, { 36, 44, 41, 43 },
       0x0909, 0x1010, 0xC444, 0x2222,
       { 0, -1, -1, 0, -1, -1, 0, -1, 0, -1, -1, 0, -1, -1, 7, -1 },
-      { 0, -1, 2, -1, 1, -1, 3, -1, 0, -1, 2, -1, 1, -1, 3, 2 }, 0.15f, 1.0f, 1.3f, 1.2f, 0.9f, 0.8f, false },
+      { 0, -1, 2, -1, 1, -1, 3, -1, 0, -1, 2, -1, 1, -1, 3, 2 }, 0.15f, 0.7f, 1.3f, 1.2f, 1.1f, 0.8f, false,
+      72, LEAD_BELL, 0.8f, 0, 0.004f,
+      { { 0, H, H, H, H, H, -1, H, 0, H, H, H, R, R, R, R },
+        { -4, H, H, H, H, H, -5, H, -9, H, H, H, R, R, R, R },
+        { -7, H, H, H, -4, H, H, H, 0, H, H, H, -1, H, -4, H },
+        { -5, H, H, H, H, H, H, H, -1, H, H, H, 2, H, H, H } } },
     { "BLACK ICE", 128, { { 54, 57, 61 }, { 54, 57, 62 }, { 57, 61, 64 }, { 56, 59, 64 } }, { 42, 38, 45, 40 },
       0x1111, 0x1010, 0x4444, 0xAAAA,
       { 0, -1, 0, 12, 0, -1, 0, 12, 0, -1, 0, 12, 0, -1, 7, 12 },
-      { 0, 2, 1, 3, 0, 2, 1, 3, 0, 2, 1, 3, 2, 1, 0, 2 }, 0.35f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false },
+      { 0, 2, 1, 3, 0, 2, 1, 3, 0, 2, 1, 3, 2, 1, 0, 2 }, 0.35f, 0.7f, 1.0f, 1.0f, 0.9f, 1.0f, false,
+      66, LEAD_SUPERSAW, 0.8f, 1, 0.008f,
+      { { 0, H, H, R, 7, H, H, R, 5, H, H, R, 3, H, 0, H },
+        { 8, H, H, R, 7, H, H, R, 5, H, 3, H, 5, H, H, H },
+        { 3, H, H, R, 7, H, H, R, 10, H, H, R, 12, H, 10, H },
+        { 10, H, H, R, 14, H, H, R, 12, H, 10, H, 7, H, H, H } } },
     { "PULSE RUNNER", 132, { { 55, 58, 62 }, { 55, 58, 63 }, { 53, 58, 62 }, { 53, 57, 60 } }, { 43, 39, 46, 41 },
       0x1111, 0x1010, 0x4444, 0xAAAA,
       { 0, -1, 12, -1, 0, -1, 12, -1, 0, -1, 12, -1, 0, -1, 12, 7 },
-      { 0, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2, 3, 2, 1, 2 }, 0.30f, 1.0f, 0.9f, 1.0f, 1.0f, 1.1f, false },
+      { 0, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2, 3, 2, 1, 2 }, 0.30f, 0.6f, 0.9f, 1.0f, 1.0f, 1.1f, false,
+      67, LEAD_PLUCK, 0.8f, 0, 0.0f,
+      { { 0, R, 3, R, 7, R, 10, H, R, R, 7, R, 10, R, 12, R },
+        { 8, R, 7, R, 3, R, 0, H, R, R, 3, R, 7, R, 8, R },
+        { 3, R, 7, R, 10, R, 15, H, R, R, 14, R, 12, R, 10, R },
+        { 14, R, 12, R, 10, R, 9, H, H, H, 5, R, 7, R, R, R } } },
     { "HYPERSWARM", 150, { { 57, 62, 65 }, { 58, 62, 65 }, { 55, 58, 62 }, { 57, 61, 64 } }, { 38, 46, 43, 45 },
       0x5151, 0x1010, 0xFFFF, 0x4444,
       { 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12 },
-      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 3, 2, 3, 1 }, 0.20f, 1.0f, 0.8f, 1.2f, 1.1f, 1.3f, false },
+      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 3, 2, 3, 1 }, 0.20f, 0.6f, 0.8f, 1.2f, 1.1f, 1.3f, false,
+      62, LEAD_SAWSQ, 0.8f, 0, 0.0f,
+      { { 12, R, 12, 10, 12, R, 15, R, 12, R, 10, R, 8, R, 7, R },
+        { 8, R, 8, 7, 8, R, 12, R, 8, R, 7, R, 5, R, 3, R },
+        { 5, R, 5, 3, 5, R, 10, R, 8, R, 7, R, 5, R, 3, R },
+        { 7, R, 11, R, 14, R, 13, R, 11, R, 7, R, 11, H, H, H } } },
     { "AFTERGLOW", 116, { { 58, 62, 65 }, { 55, 58, 62 }, { 55, 58, 63 }, { 57, 60, 65 } }, { 46, 43, 39, 41 },
       0x0481, 0x1010, 0x5555, 0x2020,
       { 0, -1, -1, 0, -1, -1, 12, -1, -1, 0, -1, -1, 7, -1, 12, -1 },
-      { 0, 1, 2, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2 }, 0.40f, 1.0f, 1.2f, 1.0f, 0.9f, 0.9f, false },
+      { 0, 1, 2, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2 }, 0.40f, 0.6f, 1.2f, 1.0f, 1.0f, 0.9f, false,
+      70, LEAD_FLUTE, 0.8f, 1, 0.010f,
+      { { 0, H, 2, H, 4, H, 7, H, H, H, 4, H, 2, H, 0, H },
+        { 9, H, H, H, 7, H, 4, H, 2, H, H, H, R, R, R, R },
+        { 5, H, 7, H, 9, H, 12, H, H, H, 9, H, 7, H, 5, H },
+        { 7, H, H, H, 11, H, H, H, 14, H, H, H, 12, H, 11, H } } },
 };
+#undef H
+#undef R
 
 static AudioStream musStream;
 static volatile float musTarget = 0.0f;     // 0 menu, 1 play, 2 intense
@@ -303,19 +351,13 @@ typedef struct {
     int step; double stepPos; int bar;
     float bFreq, bPh, bEnv, bLp1, bLp2, bFenv;
     float aFreq, aPh, aEnv;
-    float lFreq, lTarget, lPh, lEnv, lVib;
+    float lFreq, lTarget, lPh, lPh2, lPh3, lEnv, lVib, lMod, lLp, lNoteT; bool lGate;
     float pPh[6], pFreq[6], pLpL, pLpR, pLp2L, pLp2R;
     float kPh, kEnv, kT, sEnv, hEnv, hLp, hVol;
     float dl[DELAY_MAX], dr[DELAY_MAX]; int dLen, dPos;
-    int motif[16];
 } Synth;
 static Synth syn;
 
-static void MakeMotif(void) {
-    for (int i = 0; i < 16; i++) syn.motif[i] = -1;
-    int slots[8] = { 0, 3, 6, 8, 10, 11, 12, 14 };
-    for (int i = 0; i < 8; i++) if (frand() < 0.72f) syn.motif[slots[i]] = rand() % 5;
-}
 
 static void SynthLoadSong(int idx) {
     if (idx < 0 || idx >= NUM_TRACKS) idx = 0;
@@ -325,8 +367,7 @@ static void SynthLoadSong(int idx) {
     syn.dLen = (int)(SR * 60.0 / s->bpm / 4.0 * 3); if (syn.dLen > DELAY_MAX) syn.dLen = DELAY_MAX;
     memset(syn.dl, 0, sizeof(syn.dl)); memset(syn.dr, 0, sizeof(syn.dr)); syn.dPos = 0;
     for (int v = 0; v < 6; v++) syn.pFreq[v] = MidiHz((float)s->chords[0][v / 2]) * ((v & 1) ? 1.003f : 0.997f);
-    syn.bEnv = syn.aEnv = syn.lEnv = syn.kEnv = syn.sEnv = syn.hEnv = 0;
-    MakeMotif();
+    syn.bEnv = syn.aEnv = syn.lEnv = syn.kEnv = syn.sEnv = syn.hEnv = 0; syn.lGate = false;
 }
 
 static void SynthStep(void) {
@@ -334,19 +375,23 @@ static void SynthStep(void) {
     int st = syn.step, ch = syn.bar & 3;
     float I = syn.intensity;
     bool drums = I > 0.5f || s->drumsAlways;
-    if (st == 0 && ch == 0 && (syn.bar % 8) == 0) MakeMotif();
     if (s->bass[st] >= 0) { syn.bFreq = MidiHz((float)(s->roots[ch] + s->bass[st])); syn.bEnv = 1.0f; syn.bFenv = 1.0f; }
     if (s->arp[st] >= 0) {
         int k = s->arp[st];
         int n = (k == 3 ? s->chords[ch][0] + 12 : s->chords[ch][k]) + 12;
         syn.aFreq = MidiHz((float)n); syn.aEnv = 1.0f;
     }
-    if (I > 1.4f && syn.motif[st] >= 0) {
-        int deg = syn.motif[st];
-        int scale[5] = { s->chords[ch][0], s->chords[ch][1], s->chords[ch][2], s->chords[ch][0] + 12, s->chords[ch][1] + 12 };
-        syn.lTarget = MidiHz((float)scale[deg] + 12); if (syn.lEnv < 0.05f) syn.lFreq = syn.lTarget;
-        syn.lEnv = 1.0f;
-    }
+    // the tune: each track has its own 4-bar melody and lead instrument
+    if (I >= s->leadFrom - 0.05f) {
+        int v = s->mel[ch][st];
+        if (v == 99) syn.lGate = false;
+        else if (v != 98) {
+            syn.lTarget = MidiHz((float)(s->tonic + v));
+            if (s->glide < 0.5f || syn.lEnv < 0.05f) syn.lFreq = syn.lTarget;
+            syn.lGate = true; syn.lNoteT = 0; syn.lMod = 1;
+            if (s->leadType == LEAD_PLUCK || s->leadType == LEAD_BELL || s->leadType == LEAD_PULSE) syn.lEnv = 1;
+        }
+    } else syn.lGate = false;
     if (drums && (s->kick >> st & 1)) { syn.kEnv = s->drumsAlways && I < 0.5f ? 0.6f : 1.0f; syn.kT = 0; }
     if ((I > 1.4f || (s->drumsAlways && I > 0.5f)) && (s->snare >> st & 1)) syn.sEnv = 1.0f;
     if (drums && (s->hat >> st & 1)) { syn.hEnv = 1.0f; syn.hVol = s->drumsAlways && I < 0.5f ? 0.25f : 0.45f; }
@@ -404,11 +449,34 @@ static void MusicCallback(void *buffer, unsigned int frames) {
         float arp = (fmodf(syn.aPh, 1.0f) < s->arpPw ? 1.0f : -1.0f) * syn.aEnv * (0.10f + 0.05f * Clamp(I, 0, 1)) * s->arpLevel;
         syn.aEnv *= 0.99965f;
         float lead = 0;
+        {
+            int lt = s->leadType;
+            bool decays = lt == LEAD_PLUCK || lt == LEAD_BELL || lt == LEAD_PULSE;
+            if (syn.lGate && !decays) syn.lEnv += (1 - syn.lEnv) * (lt == LEAD_FLUTE ? 0.0009f : 0.004f);
+            else if (syn.lGate && decays) syn.lEnv *= (lt == LEAD_PULSE ? 0.99993f : 0.99982f);
+            else syn.lEnv *= (lt == LEAD_FLUTE ? 0.9994f : 0.9990f);
+        }
         if (syn.lEnv > 0.001f) {
-            syn.lFreq += (syn.lTarget - syn.lFreq) * 0.003f; syn.lVib += 5.5f / SR;
-            syn.lPh += syn.lFreq * (1.0f + 0.006f * sinf(syn.lVib * 2 * PI)) / SR;
-            lead = (Saw(syn.lPh) * 0.5f + Sq(syn.lPh) * 0.3f) * syn.lEnv * 0.13f * Clamp(I - 1.4f, 0, 0.6f) / 0.6f * s->leadLevel;
-            syn.lEnv *= 0.99992f;
+            const float sr = (float)SR;
+            syn.lFreq += (syn.lTarget - syn.lFreq) * (s->glide > 0.5f ? 0.0025f : 1.0f);
+            syn.lNoteT += 1.0f / sr; syn.lVib += 5.2f / sr;
+            float vib = s->vib * Clamp((syn.lNoteT - 0.15f) * 4, 0, 1);
+            float f = syn.lFreq * (1.0f + vib * sinf(syn.lVib * 2 * PI));
+            syn.lPh += f / sr; syn.lPh2 += f * 1.0075f / sr; syn.lPh3 += f * 0.9925f / sr;
+            if (syn.lPh > 1000) syn.lPh -= 1000; if (syn.lPh2 > 1000) syn.lPh2 -= 1000; if (syn.lPh3 > 1000) syn.lPh3 -= 1000;
+            float x = 0;
+            switch (s->leadType) {
+                case LEAD_SAWSQ: x = Saw(syn.lPh) * 0.5f + Sq(syn.lPh) * 0.3f; break;
+                case LEAD_PULSE: x = (fmodf(syn.lPh, 1.0f) < 0.125f ? 1.0f : -0.3f) * 0.7f; break;
+                case LEAD_BELL: syn.lMod *= 0.99985f; x = sinf(2 * PI * syn.lPh + 2.6f * syn.lMod * sinf(2 * PI * syn.lPh2 * 3.5f)) * 0.9f; break;
+                case LEAD_SUPERSAW: x = (Saw(syn.lPh) + Saw(syn.lPh2) + Saw(syn.lPh3)) * 0.3f; break;
+                case LEAD_FLUTE: x = Tri(syn.lPh) * 0.85f + Noise() * 0.06f; break;
+                case LEAD_PLUCK: { float sw = Saw(syn.lPh); syn.lLp += LpA(500 + 6000 * syn.lEnv) * (sw - syn.lLp); x = syn.lLp * 1.2f; } break;
+            }
+            // at high intensity the tune gets an octave double on top
+            if (I > 1.4f) x += Saw(syn.lPh * 2) * 0.18f * Clamp((I - 1.4f) / 0.6f, 0, 1);
+            float gain = Clamp((I - s->leadFrom + 0.6f) / 0.6f, 0, 1);
+            lead = x * syn.lEnv * 0.13f * s->leadLevel * gain;
         }
         float pl = 0, pr = 0;
         for (int v = 0; v < 6; v++) { syn.pPh[v] += syn.pFreq[v] / SR; if (syn.pPh[v] > 1000) syn.pPh[v] -= 1000; float sw = Saw(syn.pPh[v]); if (v & 1) pr += sw; else pl += sw; }
@@ -431,7 +499,7 @@ static void MusicCallback(void *buffer, unsigned int frames) {
         out[i * 2] = (short)(L * 30000); out[i * 2 + 1] = (short)(R * 30000);
     }
     musLevel[0] = syn.kEnv; musLevel[1] = syn.sEnv; musLevel[2] = syn.hEnv * syn.hVol * 2;
-    musLevel[3] = syn.bEnv; musLevel[4] = syn.aEnv; musLevel[5] = syn.lEnv * Clamp(syn.intensity - 1.4f, 0, 0.6f) / 0.6f;
+    musLevel[3] = syn.bEnv; musLevel[4] = syn.aEnv; musLevel[5] = syn.lEnv * Clamp((syn.intensity - SONGS[syn.cur].leadFrom + 0.6f) / 0.6f, 0, 1);
 }
 
 static void SynthInit(void) {
@@ -485,6 +553,28 @@ static void AudioWriteWav(const char *path, int frames) {
         fwrite(s, 2, 2, fp);
     }
     fclose(fp); free(L); free(R);
+}
+
+// Offline preview: every track for `secs` seconds each, intensity ramping play -> intense
+static void RenderMusicPreview(const char *path, float secs) {
+    SynthInit();
+    int per = (int)(secs * SR), total = per * NUM_TRACKS;
+    short *buf = (short *)malloc(sizeof(short) * 2 * total);
+    musVolume = 0.6f;
+    for (int t = 0; t < NUM_TRACKS; t++) {
+        musReq = t;
+        for (int i = 0; i < per; i += 1024) {
+            int n = per - i < 1024 ? per - i : 1024;
+            musTarget = i < per / 2 ? 1.0f : 2.0f;
+            MusicCallback(buf + 2 * (t * per + i), n);
+        }
+    }
+    FILE *fp = fopen(path, "wb");
+    int dataBytes = total * 4;
+    unsigned char h[44] = { 'R','I','F','F' };
+    W32(4, 36 + dataBytes); memcpy(h + 8, "WAVEfmt ", 8); W32(16, 16); h[20] = 1; h[22] = 2;
+    W32(24, SR); W32(28, SR * 4); h[32] = 4; h[34] = 16; memcpy(h + 36, "data", 4); W32(40, dataBytes);
+    fwrite(h, 1, 44, fp); fwrite(buf, 4, total, fp); fclose(fp); free(buf);
 }
 
 static void AudioInit(void) {

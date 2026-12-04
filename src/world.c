@@ -1,16 +1,31 @@
 // NEON CLASH - simulation: arenas, players, weapons, power-ups, enemies, modes
 
-#define NUM_ARENAS 5
-static const char *ARENA_NAMES[NUM_ARENAS] = { "THE GRID", "CROSSFIRE", "BUNKERS", "SINGULARITY", "OPEN FIELD" };
+#define NUM_ARENAS 7
+static const char *ARENA_NAMES[NUM_ARENAS] = { "THE GRID", "CROSSFIRE", "BUNKERS", "SINGULARITY", "OPEN FIELD", "PISTONS", "ORBIT" };
 static const Color ARENA_COL[NUM_ARENAS] = {
-    { 40, 150, 255, 255 }, { 255, 140, 30, 255 }, { 60, 255, 140, 255 }, { 255, 40, 120, 255 }, { 150, 90, 255, 255 } };
+    { 40, 150, 255, 255 }, { 255, 140, 30, 255 }, { 60, 255, 140, 255 }, { 255, 40, 120, 255 }, { 150, 90, 255, 255 },
+    { 255, 220, 40, 255 }, { 0, 255, 200, 255 } };
 
-static const float E_R[E_COUNT]   = { 20, 18, 20, 27, 12, 22, 36 };
-static const float E_HP[E_COUNT]  = { 1, 1, 2, 4, 1, 3, 24 };
-static const int E_SCORE[E_COUNT] = { 50, 100, 150, 200, 40, 250, 750 };
+static const float E_R[E_COUNT]   = { 20, 18, 20, 27, 12, 22, 36, 22, 20, 64 };
+static const float E_HP[E_COUNT]  = { 1, 1, 2, 4, 1, 3, 24, 4, 3, 380 };
+static const int E_SCORE[E_COUNT] = { 50, 100, 150, 200, 40, 250, 750, 300, 350, 10000 };
 static const Color E_COL[E_COUNT] = {
     { 70, 140, 255, 255 }, { 60, 255, 120, 255 }, { 190, 90, 255, 255 }, { 255, 150, 40, 255 },
-    { 255, 200, 90, 255 }, { 255, 60, 60, 255 }, { 255, 40, 120, 255 } };
+    { 255, 200, 90, 255 }, { 255, 60, 60, 255 }, { 255, 40, 120, 255 },
+    { 255, 120, 0, 255 }, { 255, 255, 255, 255 }, { 255, 30, 60, 255 } };
+
+// co-op difficulty
+typedef struct { float hp, hpWave, speed, spawn, heal, repair, revive, down, pts; int ships, eliteFrom; float elite, clearR; } CoopTune;
+static const CoopTune COOP_TUNE[4] = {
+    { 1.0f, 0.00f, 1.00f, 1.15f, 2.5f, 0.035f, 1.6f, 10, 0.75f, 2, 99, 0.00f, 260 },   // casual (the old v1.1 feel)
+    { 1.0f, 0.05f, 1.08f, 0.90f, 3.5f, 0.025f, 2.2f,  8, 1.00f, 1,  6, 0.10f, 170 },   // normal
+    { 1.2f, 0.08f, 1.18f, 0.75f, 5.0f, 0.015f, 2.6f,  7, 1.30f, 1,  4, 0.18f, 120 },   // hard
+    { 1.5f, 0.11f, 1.30f, 0.62f, 7.0f, 0.010f, 3.0f,  6, 1.60f, 0,  2, 0.28f,  80 } }; // insane
+static const char *DIFF_NAMES[4] = { "CASUAL", "NORMAL", "HARD", "INSANE" };
+static const Color DIFF_COL[4] = { { 60, 255, 140, 255 }, { 40, 200, 255, 255 }, { 255, 160, 30, 255 }, { 255, 40, 80, 255 } };
+static inline const CoopTune *CD(void) { return &COOP_TUNE[(int)Clamp(S.coopDiff, 0, 3)]; }
+static inline bool BossWave(int n) { return n > 0 && n % 10 == 0; }
+static inline bool SwarmWave(int n) { return n % 5 == 0 && !BossWave(n); }
 
 static void AIThink(Player *p, float dt);   // ai.c
 // coop.c
@@ -36,6 +51,49 @@ static void AddWall(float x, float y, float w, float h) {
     }
 }
 static inline bool WallSolid(const Wall *wl) { return wl->rise > 0.5f; }
+
+static void AddMovingWall(float x, float y, float w, float h, int axis, float amp, float freq, float phase) {
+    AddWall(x, y, w, h);
+    Wall *wl = &W.walls[W.nWalls - 1];
+    wl->moveAxis = axis; wl->moveAmp = amp; wl->moveFreq = freq; wl->movePhase = phase;
+}
+
+// block of size w x h travelling an ellipse (rx, ry) round the arena centre
+static void AddOrbitWall(float w, float h, float rx, float ry, float freq, float phase) {
+    AddWall(ACX - w / 2, ACY - h / 2, w, h);
+    Wall *wl = &W.walls[W.nWalls - 1];
+    wl->moveAxis = 2; wl->moveAmp = rx; wl->moveAmp2 = ry; wl->moveFreq = freq; wl->movePhase = phase;
+}
+
+static void BuildPistons(void) {
+    for (int s = 0; s < 2; s++) {           // horizontal pistons from the left and right
+        float ph = s ? PI : 0;
+        AddMovingWall(AL + 240, ACY - 228, 320, 36, 0, 170, 0.16f, ph);
+        AddMovingWall(AL + 240, ACY + 192, 320, 36, 0, 170, 0.16f, ph + PI);
+        AddMovingWall(AR - 560, ACY - 228, 320, 36, 0, 170, 0.16f, ph + PI);
+        AddMovingWall(AR - 560, ACY + 192, 320, 36, 0, 170, 0.16f, ph);
+        break;
+    }
+    AddMovingWall(ACX - 18, AT + 180, 36, 160, 1, 120, 0.2f, 0);      // vertical pistons, top and bottom
+    AddMovingWall(ACX - 18, AB - 340, 36, 160, 1, 120, 0.2f, 0);
+}
+
+static void BuildOrbit(void) {
+    for (int i = 0; i < 4; i++) AddOrbitWall(80, 80, 300, 220, 0.07f, i * PI / 2);
+    for (int i = 0; i < 6; i++) AddOrbitWall(56, 56, 640, 330, -0.045f, i * PI / 3 + 0.3f);
+}
+
+static void WallsUpdate(void) {
+    for (int i = 0; i < W.nWalls; i++) {
+        Wall *wl = &W.walls[i];
+        if (wl->moveAmp <= 0) continue;
+        float th = W.time * 2 * PI * wl->moveFreq + wl->movePhase;
+        wl->r = wl->base;
+        if (wl->moveAxis == 0) wl->r.x += sinf(th) * wl->moveAmp;
+        else if (wl->moveAxis == 1) wl->r.y += sinf(th) * wl->moveAmp;
+        else { wl->r.x = ACX + cosf(th) * wl->moveAmp - wl->base.width / 2; wl->r.y = ACY + sinf(th) * wl->moveAmp2 - wl->base.height / 2; }
+    }
+}
 
 static void BuildArena(int a) {
     W.nWalls = 0; W.hasWell = false; W.arena = a; W.accent = ARENA_COL[a];
@@ -66,6 +124,8 @@ static void BuildArena(int a) {
             for (int sx = -1; sx <= 1; sx += 2) for (int sy = -1; sy <= 1; sy += 2)
                 AddWall(ACX + sx * 500 - 35, ACY + sy * 260 - 35, 70, 70);
             break;
+        case 5: BuildPistons(); break;
+        case 6: BuildOrbit(); break;
         default: break;
     }
 }
@@ -389,7 +449,7 @@ static void PlayerUpdate(Player *p, float dt) {
             if (p->respawnT <= 0) {
                 Vector2 sp = V2(ACX + (p->idx == 0 ? -120 : 120), ACY);
                 for (int i = 0; i < MAX_ENEMIES; i++)
-                    if (W.en[i].active && Vector2Distance(W.en[i].pos, sp) < 300 && W.en[i].type != E_WELL) { Explosion(W.en[i].pos, E_COL[W.en[i].type], 0.5f); W.en[i].active = false; }
+                    if (W.en[i].active && Vector2Distance(W.en[i].pos, sp) < CD()->clearR + 40 && W.en[i].type != E_WELL && W.en[i].type != E_BOSS) { Explosion(W.en[i].pos, E_COL[W.en[i].type], 0.5f); W.en[i].active = false; }
                 if (PointBlocked(sp, PLAYER_R + 4)) sp = RandomFreeSpot(60, 0);
                 SpawnPlayer(p, sp, -PI / 2);
                 PlaySfx(SFX_SPAWN, 0.6f, 0.8f);
@@ -528,7 +588,11 @@ static void NovaBomb(Player *p) {
     AddRing(p->pos, 1000, 1.0f, 18, p->col);
     GridForce(p->pos, 70, 1400);
     Kick(0.9f, 0.08f, 0.03f);
-    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].spawnT <= 0) KillEnemy(&W.en[i], p->idx);
+    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].spawnT <= 0) {
+        Enemy *e = &W.en[i];
+        if (e->type == E_BOSS) { e->hp -= e->maxHp * 0.25f; e->hitFlash = 1; if (e->hp <= 0) KillEnemy(e, p->idx); }
+        else KillEnemy(e, p->idx);
+    }
     for (int i = 0; i < MAX_BULLETS; i++) if (W.bullets[i].active && W.bullets[i].kind == BK_ENEMY) W.bullets[i].active = false;
     Rumble(p->dev, 1, 1, 600);
 }
@@ -586,8 +650,16 @@ static Enemy *SpawnEnemy(int type, Vector2 pos, float spawnDelay) {
         memset(e, 0, sizeof(*e));
         e->active = true; e->type = type; e->pos = pos; e->radius = E_R[type];
         float hpScale = 1.0f + (W.wave > 8 ? (W.wave - 8) * 0.08f : 0);
-        e->hp = e->maxHp = E_HP[type] * (type == E_WELL ? hpScale : 1.0f);
-        e->score = E_SCORE[type]; e->spawnT = spawnDelay; e->angle = frange(0, 2 * PI);
+        const CoopTune *cd = CD();
+        float hp = E_HP[type] * (type == E_WELL ? hpScale : 1.0f);
+        if (type != E_MINI && type != E_BOSS) hp *= cd->hp * (1 + cd->hpWave * fmaxf(0, W.wave - 3));
+        if (type == E_BOSS) hp *= cd->hp * (1 + 0.45f * (W.wave / 10 - 1)) * (W.pl[1].active ? 1.0f : 0.7f);
+        e->score = (int)(E_SCORE[type] * cd->pts);
+        if (W.wave >= cd->eliteFrom && type != E_MINI && type != E_WELL && type != E_BOSS && frand() < cd->elite) {
+            e->elite = true; hp *= 2.5f; e->score *= 3; e->radius *= 1.18f;
+        }
+        e->hp = e->maxHp = hp;
+        e->spawnT = spawnDelay; e->angle = frange(0, 2 * PI);
         e->vel = VAng(frange(0, 2 * PI), type == E_DRIFTER ? 130 : 40);
         e->fireCD = frange(1.0f, 2.5f);
         return e;
@@ -633,6 +705,18 @@ static void KillEnemy(Enemy *e, int killer) {
             if (m) m->vel = VAng(i * 2.094f + frange(-0.3f, 0.3f), 380);
         }
     }
+    if (e->type == E_BOSS) {
+        AddShock(e->pos, 1.6f, 1.6f);
+        AddRing(e->pos, 1400, 1.5f, 30, WHITE);
+        AddRing(e->pos, 900, 1.1f, 20, E_COL[E_BOSS]);
+        for (int k = 0; k < 6; k++) Explosion(Vector2Add(e->pos, VAng(k * 1.047f, 70)), E_COL[E_BOSS], 0.9f);
+        Flash(WHITE, 0.7f); GridForce(e->pos, 90, 1200);
+        Kick(1.2f, 0.15f, 0.04f); SlowMo(0.25f, 1.4f);
+        PlaySfx(SFX_BIGBOOM, 1.0f, 0.8f); PlaySfx(SFX_FANFARE, 0.8f, 1);
+        AddText(V2(ACX, ACY - 160), "OVERMIND DESTROYED", C_GOLD, 72, 2.4f);
+        for (int i = 0; i < MAX_BULLETS; i++) if (W.bullets[i].active && W.bullets[i].kind == BK_ENEMY) W.bullets[i].active = false;
+        for (int k = 0; k < 2; k++) Rumble(W.pl[k].dev, 1, 1, 700);
+    }
     if (e->type == E_WELL) {
         AddShock(e->pos, 1.1f, 1.0f);
         AddRing(e->pos, 500, 0.9f, 16, E_COL[E_WELL]);
@@ -656,7 +740,13 @@ static void KillEnemy(Enemy *e, int killer) {
     {
         bool hurt = false;
         for (int k = 0; k < 2; k++) if (W.pl[k].active && (W.pl[k].hp < W.pl[k].maxHp || W.pl[k].downed)) hurt = true;
-        if (frand() < (hurt ? 0.07f : 0.035f) && !PointBlocked(e->pos, 30)) {
+        float ch = CD()->repair * (hurt ? 2.0f : 1.0f);
+        if (e->type == E_BOSS) {
+            for (int r = 0; r < 3; r++) for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) {
+                W.pu[i] = (PowerUp){ true, Vector2Add(e->pos, VAng(r * 2.094f, 90)), PU_REPAIR, 14, 0 };
+                break;
+            }
+        } else if (frand() < ch && !PointBlocked(e->pos, 30)) {
             for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) {
                 W.pu[i] = (PowerUp){ true, e->pos, PU_REPAIR, 9, 0 };
                 break;
@@ -670,9 +760,19 @@ static void KillEnemy(Enemy *e, int killer) {
     }
 }
 
+static void EnemyFire(Vector2 pos, Vector2 d, float sp, float rad, Color col) {
+    for (int i = 0; i < MAX_BULLETS; i++) if (!W.bullets[i].active) {
+        Bullet *b = &W.bullets[i];
+        b->active = true; b->pos = pos; b->vel = Vector2Scale(d, sp);
+        b->life = 4.0f; b->radius = rad; b->dmg = 1; b->owner = 2; b->kind = BK_ENEMY; b->bounces = 0; b->age = 0;
+        b->col = col;
+        return;
+    }
+}
+
 static void EnemyShoot(Enemy *e, Player *t) {
     Vector2 d = Vector2Normalize(Vector2Subtract(t->pos, e->pos));
-    float sp = fminf(360 + W.wave * 8, 520);
+    float sp = fminf(360 + W.wave * 8, 520) * CD()->speed;
     for (int i = 0; i < MAX_BULLETS; i++) if (!W.bullets[i].active) {
         Bullet *b = &W.bullets[i];
         b->active = true; b->pos = Vector2Add(e->pos, Vector2Scale(d, e->radius + 6)); b->vel = Vector2Scale(d, sp);
@@ -684,12 +784,88 @@ static void EnemyShoot(Enemy *e, Player *t) {
     Emit(PK_DOT, e->pos, V2(0, 0), 0.12f, 50, E_COL[E_GUNNER], 0);
 }
 
+
+// OVERMIND: the boss every 10th wave. A shield ring with three gaps turns slowly round it.
+static bool BossShieldBlocks(Enemy *e, Vector2 p) {
+    float a = atan2f(p.y - e->pos.y, p.x - e->pos.x) - e->shield;
+    float seg = 2 * PI / 3;
+    a = fmodf(a, seg); if (a < 0) a += seg;
+    return a < seg * 0.68f;
+}
+
+static void BossUpdate(Enemy *e, Player *tg, Vector2 toT, float td, float dt) {
+    float rage = e->hp < e->maxHp * 0.4f ? 1.35f : 1.0f;     // faster once badly hurt
+    float dk = CD()->speed;
+    e->shield += dt * 0.7f * rage;
+    e->angle += dt * 0.5f;
+    e->stateT -= dt * rage;
+    if (e->state != 3) {   // drift towards the players, but keep some room
+        Vector2 want = tg ? Vector2Add(tg->pos, Vector2Scale(toT, -380)) : V2(ACX, ACY);
+        Vector2 d = Vector2Subtract(want, e->pos);
+        e->vel = Vector2Add(e->vel, Vector2Scale(Vector2Normalize(d), 120 * dt));
+        float sp = Vector2Length(e->vel), mx = 80 * dk * rage; if (sp > mx) e->vel = Vector2Scale(e->vel, mx / sp);
+    }
+    if (W.phase != PH_FIGHT) return;
+    Color bc = E_COL[E_BOSS];
+    switch (e->state) {
+        case 0:   // radial burst, two staggered rings
+            if (e->stateT <= 0) {
+                int n = 18 + 2 * S.coopDiff;
+                for (int ring = 0; ring < 2; ring++)
+                    for (int k = 0; k < n; k++) {
+                        Vector2 d = VAng(e->shield + (k + ring * 0.5f) * 2 * PI / n, 1);
+                        EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 30)), d, (300 + ring * 90) * dk, 11, (Color){ 255, 60, 90, 255 });
+                    }
+                PlaySfx(SFX_BIGBOOM, 0.5f, 1.6f); AddRing(e->pos, 300, 0.5f, 10, bc); GridForce(e->pos, 25, 400);
+                e->state = 1; e->stateT = 2.6f;
+            }
+            break;
+        case 1:   // calls in minis
+            if (e->stateT <= 0) {
+                int n = 4 + S.coopDiff * 2;
+                for (int k = 0; k < n; k++) {
+                    Enemy *m = SpawnEnemy(k % 3 == 2 ? E_SEEKER : E_MINI, Vector2Add(e->pos, VAng(k * 2 * PI / n, e->radius + 40)), 0.3f);
+                    if (m) m->vel = VAng(k * 2 * PI / n, 300);
+                }
+                PlaySfx(SFX_SPAWN, 0.7f, 0.6f); AddRing(e->pos, 220, 0.4f, 8, E_COL[E_MINI]);
+                e->state = 2; e->stateT = 2.2f; W.bossVolley = 0;
+            }
+            break;
+        case 2:   // aimed fan volleys
+            if (e->stateT <= 0 && tg) {
+                int spread = 5;
+                float base = atan2f(toT.y, toT.x);
+                for (int k = 0; k < spread; k++) {
+                    Vector2 d = VAng(base + (k - spread / 2) * 0.13f, 1);
+                    EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 30)), d, 560 * dk, 10, (Color){ 255, 140, 40, 255 });
+                }
+                PlaySfx(SFX_ENEMYSHOT, 0.6f, 0.7f);
+                W.bossVolley++;
+                e->stateT = 0.35f;
+                if (W.bossVolley >= 3 + S.coopDiff) { e->state = 3; e->stateT = 0.9f; e->aimDir = toT; PlaySfx(SFX_RUMBLE, 0.8f, 0.8f); }
+            }
+            break;
+        case 3:   // wind up, then charge
+            if (e->stateT > 0) {
+                e->vel = Vector2Scale(e->vel, 1 - 5 * dt);
+                if (e->stateT > 0.3f && tg) e->aimDir = toT;
+                if (e->stateT - dt * rage <= 0) { e->vel = Vector2Scale(e->aimDir, 720 * dk); PlaySfx(SFX_DASH, 0.8f, 0.5f); Kick(0.4f, 0.05f, 0.01f); }
+            } else {
+                GridForce(e->pos, 6, 220);
+                if (e->stateT < -0.75f) { e->state = 0; e->stateT = 1.4f; }
+            }
+            break;
+    }
+    (void)td;
+}
+
 static void EnemiesUpdate(float dt) {
-    float speedScale = 1.0f + fminf(W.wave * 0.025f, 0.45f);
+    float baseSpeed = (1.0f + fminf(W.wave * 0.025f, 0.45f)) * CD()->speed;
     for (int i = 0; i < MAX_ENEMIES; i++) {
         Enemy *e = &W.en[i];
         if (!e->active) continue;
         if (e->spawnT > 0) { e->spawnT -= dt; continue; }
+        float speedScale = baseSpeed * (e->elite ? 1.2f : 1.0f);
         e->t += dt; e->hitFlash = Approach(e->hitFlash, 0, dt * 6);
         float td; Player *tg = NearestPlayer(e->pos, &td);
         Vector2 toT = tg ? Vector2Normalize(Vector2Subtract(tg->pos, e->pos)) : V2(0, 0);
@@ -740,11 +916,67 @@ static void EnemiesUpdate(float dt) {
                     e->angle = atan2f(toT.y, toT.x);
                     e->fireCD -= dt;
                     if (e->fireCD <= 0 && W.phase == PH_FIGHT) {
-                        e->fireCD = fmaxf(1.1f, 2.6f - W.wave * 0.07f);
+                        e->fireCD = fmaxf(1.1f, 2.6f - W.wave * 0.07f) / CD()->speed * (e->elite ? 0.6f : 1.0f);
                         if (LineOfSight(e->pos, tg->pos)) EnemyShoot(e, tg);
                     }
                 }
             } break;
+            case E_CHARGER: {
+                // 0 stalk, 1 wind up (locks on), 2 dash
+                e->stateT -= dt;
+                if (e->state == 0) {
+                    Vector2 dir = toT;
+                    if (tg && W.nWalls > 0 && !LineOfSight(e->pos, tg->pos)) { Vector2 fd = FlowDir(e->pos); if (fd.x != 0 || fd.y != 0) dir = fd; }
+                    e->vel = Vector2Add(e->vel, Vector2Scale(dir, 700 * dt));
+                    float sp = Vector2Length(e->vel), mx = 150 * speedScale; if (sp > mx) e->vel = Vector2Scale(e->vel, mx / sp);
+                    e->angle = atan2f(e->vel.y, e->vel.x);
+                    if (tg && e->stateT <= 0 && td < 560 && LineOfSight(e->pos, tg->pos)) {
+                        e->state = 1; e->stateT = 0.7f; e->aimDir = toT;
+                        PlaySfx(SFX_RUMBLE, 0.3f, 1.6f);
+                    }
+                } else if (e->state == 1) {
+                    e->vel = Vector2Scale(e->vel, 1 - 8 * dt);
+                    if (e->stateT > 0.2f && tg) e->aimDir = toT;
+                    e->angle = atan2f(e->aimDir.y, e->aimDir.x);
+                    if (e->stateT <= 0) { e->state = 2; e->stateT = 0.55f; e->vel = Vector2Scale(e->aimDir, 950 * (e->elite ? 1.15f : 1)); PlaySfx(SFX_DASH, 0.4f, 0.7f); }
+                } else {
+                    if (frand() < 0.8f) Emit(PK_SPARK, e->pos, Vector2Scale(e->vel, -0.3f), 0.3f, 3, E_COL[E_CHARGER], 3);
+                    if (e->stateT <= 0) { e->state = 0; e->stateT = frange(1.0f, 1.6f); }
+                }
+                bounce = 0.2f;
+            } break;
+            case E_SNIPER: {
+                // keeps its distance, paints you with a laser, then fires one very fast round
+                e->fireCD -= dt;
+                if (e->state == 0) {
+                    if (tg) {
+                        float want = 650;
+                        Vector2 dir = toT;
+                        bool los = LineOfSight(e->pos, tg->pos);
+                        if (W.nWalls > 0 && !los) { Vector2 fd = FlowDir(e->pos); if (fd.x != 0 || fd.y != 0) dir = fd; td = want + 300; }
+                        Vector2 desire = Vector2Add(Vector2Scale(dir, Clamp((td - want) / 200.0f, -1.5f, 1.5f)), Vector2Scale(VPerp(dir), 0.5f * (i & 1 ? 1 : -1)));
+                        e->vel = Vector2Add(e->vel, Vector2Scale(desire, 500 * dt));
+                        float sp = Vector2Length(e->vel), mx = 190 * speedScale; if (sp > mx) e->vel = Vector2Scale(e->vel, mx / sp);
+                        e->angle = atan2f(toT.y, toT.x);
+                        if (e->fireCD <= 0 && los && W.phase == PH_FIGHT) { e->state = 1; e->stateT = 1.2f; e->aimDir = toT; PlaySfx(SFX_LASER, 0.25f, 2.0f); }
+                    }
+                } else {
+                    e->vel = Vector2Scale(e->vel, 1 - 6 * dt);
+                    e->stateT -= dt;
+                    if (e->stateT > 0.3f && tg) {   // tracks you, then locks for the last 0.3s
+                        float a = atan2f(e->aimDir.y, e->aimDir.x), want = atan2f(toT.y, toT.x);
+                        a += Clamp(AngDiff(a, want), -2.2f * dt, 2.2f * dt); e->aimDir = VAng(a, 1);
+                    }
+                    e->angle = atan2f(e->aimDir.y, e->aimDir.x);
+                    if (e->stateT <= 0) {
+                        EnemyFire(Vector2Add(e->pos, Vector2Scale(e->aimDir, e->radius + 8)), e->aimDir, 1150 * CD()->speed, 8, (Color){ 255, 255, 255, 255 });
+                        PlaySfx(SFX_RAIL, 0.35f, 1.6f);
+                        Emit(PK_SPARK, e->pos, Vector2Scale(e->aimDir, 500), 0.2f, 4, WHITE, 3);
+                        e->state = 0; e->fireCD = frange(2.6f, 3.4f) / CD()->speed * (e->elite ? 0.65f : 1);
+                    }
+                }
+            } break;
+            case E_BOSS: BossUpdate(e, tg, toT, td, dt); bounce = 0.6f; break;
             case E_WELL: {
                 e->vel = Vector2Add(e->vel, Vector2Scale(toT, 30 * dt));
                 float sp = Vector2Length(e->vel); if (sp > 45) e->vel = Vector2Scale(e->vel, 45 / sp);
@@ -774,10 +1006,10 @@ static void EnemiesUpdate(float dt) {
             } break;
         }
         // separation
-        if (e->type != E_WELL && e->type != E_DRIFTER) {
+        if (e->type != E_WELL && e->type != E_DRIFTER && e->type != E_BOSS) {
             for (int k = i + 1; k < MAX_ENEMIES; k++) {
                 Enemy *o = &W.en[k];
-                if (!o->active || o->spawnT > 0 || o->type == E_WELL) continue;
+                if (!o->active || o->spawnT > 0 || o->type == E_WELL || o->type == E_BOSS) continue;
                 Vector2 d = Vector2Subtract(e->pos, o->pos);
                 float rr = e->radius + o->radius, d2 = d.x * d.x + d.y * d.y;
                 if (d2 < rr * rr && d2 > 0.01f) {
@@ -793,7 +1025,7 @@ static void EnemiesUpdate(float dt) {
             Player *p = &W.pl[k];
             if (!p->active || !p->alive) continue;
             if (Vector2Distance(p->pos, e->pos) < e->radius + PLAYER_R * 0.75f) {
-                if (p->shieldT > 0 && e->type != E_WELL) { KillEnemy(e, k); HurtPlayer(p, 1, toT, -1); break; }
+                if (p->shieldT > 0 && e->type != E_WELL && e->type != E_BOSS) { KillEnemy(e, k); HurtPlayer(p, 1, toT, -1); break; }
                 HurtPlayer(p, 1, Vector2Negate(toT), -1);
             }
         }
@@ -806,6 +1038,9 @@ static int PickEnemyType(int wave) {
     if (wave >= 2) w[E_DODGER] = 2;
     if (wave >= 3) w[E_SPLITTER] = 2;
     if (wave >= 4) w[E_GUNNER] = 1.6f;
+    if (wave >= 5) w[E_CHARGER] = 1.4f;
+    int snipers = 0; for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].type == E_SNIPER) snipers++;
+    if (wave >= 8 && snipers < 2 + wave / 10) w[E_SNIPER] = 1.0f;
     int wells = 0; for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].type == E_WELL) wells++;
     if (wave >= 6 && wells < 1 + wave / 8) w[E_WELL] = 0.8f;
     float tot = 0; for (int i = 0; i < E_COUNT; i++) tot += w[i];
@@ -816,7 +1051,9 @@ static int PickEnemyType(int wave) {
 
 static void StartWave(int n) {
     W.wave = n;
-    W.toSpawn = (int)fminf(18 + n * 8, 220);
+    W.toSpawn = (int)(fminf(18 + n * 8, 220) * (1 + 0.15f * (S.coopDiff - 1)));
+    if (BossWave(n)) W.toSpawn = 24 + n;
+    W.bossSpawned = false;
     W.spawnT = 0.6f; W.waveKills = 0;
     W.phase = PH_WAVEINTRO; W.phaseT = 0;
     PlaySfx(SFX_WAVE, 0.6f, 1);
@@ -827,7 +1064,16 @@ static void CoopSpawner(float dt) {
     if (W.toSpawn <= 0 || W.spawnT > 0) return;
     if (CountEnemies() > 110) { W.spawnT = 0.5f; return; }
     int n = W.wave;
-    bool swarm = (n % 5) == 0;
+    if (BossWave(n) && !W.bossSpawned) {
+        W.bossSpawned = true;
+        Enemy *b = SpawnEnemy(E_BOSS, V2(ACX, AT + 200), 2.0f);
+        if (b) { b->stateT = 3.0f; b->vel = V2(0, 0); }
+        PlaySfx(SFX_RUMBLE, 1.0f, 0.5f); PlaySfx(SFX_WAVE, 0.8f, 0.6f);
+        Flash(E_COL[E_BOSS], 0.4f); Kick(0.8f, 0.1f, 0.02f);
+        W.spawnT = 6.0f;
+        return;
+    }
+    bool swarm = SwarmWave(n);
     int type = swarm && frand() < 0.7f ? E_SEEKER : PickEnemyType(n);
     int size;
     if (type == E_WELL) size = 1;
@@ -848,7 +1094,7 @@ static void CoopSpawner(float dt) {
     }
     W.toSpawn -= size;
     PlaySfx(SFX_SPAWN, 0.3f, type == E_WELL ? 0.6f : frange(0.9f, 1.2f));
-    W.spawnT = fmaxf(0.25f, 1.3f - n * 0.08f) * frange(0.8f, 1.2f);
+    W.spawnT = fmaxf(0.25f, 1.3f - n * 0.08f) * frange(0.8f, 1.2f) * CD()->spawn * (BossWave(n) ? 3.0f : 1.0f);
 }
 
 //------------------------------------------------------------------ bullets
@@ -938,10 +1184,17 @@ static void BulletsUpdate(float dt) {
                 for (int k = 0; k < MAX_ENEMIES; k++) {
                     Enemy *e = &W.en[k];
                     if (!e->active || e->spawnT > 0) continue;
-                    if (Vector2Distance(e->pos, b->pos) < e->radius + b->radius) {
+                    float bd = Vector2Distance(e->pos, b->pos);
+                    if (e->type == E_BOSS && bd < e->radius + 26 + b->radius && bd > e->radius - 4 && BossShieldBlocks(e, b->pos)) {
+                        Vector2 n = Vector2Normalize(Vector2Subtract(b->pos, e->pos));
+                        for (int s = 0; s < 6; s++) Emit(PK_SPARK, b->pos, Vector2Scale(Vector2Add(n, VAng(frange(0, 6.28f), 0.7f)), frange(200, 500)), 0.25f, 2, E_COL[E_BOSS], 4);
+                        PlaySfx(SFX_STEEL, 0.15f, frange(1.3f, 1.6f));
+                        b->active = false; dead = true; break;
+                    }
+                    if (bd < e->radius + b->radius) {
                         e->hp -= b->dmg * (b->kind == BK_MISSILE ? 1.7f : 1.0f);
                         e->hitFlash = 1;
-                        if (e->type != E_WELL) e->vel = Vector2Add(e->vel, Vector2Scale(Vector2Normalize(b->vel), 140));
+                        if (e->type != E_WELL && e->type != E_BOSS) e->vel = Vector2Add(e->vel, Vector2Scale(Vector2Normalize(b->vel), e->type == E_CHARGER && e->state == 2 ? 20 : 140));
                         else GridForce(e->pos, 4, 120);
                         if (b->owner < 2) W.pl[b->owner].hits++;
                         Burst(b->pos, 4, 80, 300, ColLerp(b->col, E_COL[e->type], 0.5f), 0.25f, PK_SPARK);
@@ -981,7 +1234,7 @@ static void StartVersus(bool attract, int arena, int firstTo, bool p2cpu, int di
     FxClear();
     GridInit();
     W.mode = MODE_VS; W.attract = attract; W.firstTo = firstTo; W.timeScale = 1; W.camZoom = 1;
-    if (arena < 0 || arena >= NUM_ARENAS) arena = rand() % 4;   // random pick avoids the open field in versus
+    if (arena < 0 || arena >= NUM_ARENAS) { int pick[6] = { 0, 1, 2, 3, 5, 6 }; arena = pick[rand() % 6]; }   // random avoids the open field
     BuildArena(arena);
     InitPlayer(&W.pl[0], 0, attract, attract ? -1 : DeviceForPlayer(0), attract ? 1 + rand() % 2 : 1);
     int d2 = attract ? -1 : (p2cpu ? -1 : DeviceForPlayer(1));
@@ -1000,12 +1253,12 @@ static void StartCoop(bool p2, bool p2cpu) {
     W.pl[0].maxHp = W.pl[0].hp = 5;
     if (p2) {
         int d2 = p2cpu ? -1 : DeviceForPlayer(1);
-        InitPlayer(&W.pl[1], 1, p2cpu || d2 < 0, d2, 2);
+        InitPlayer(&W.pl[1], 1, p2cpu || d2 < 0, d2, S.coopDiff == 0 ? 2 : 1);   // wingman is sharper on casual
         W.pl[1].maxHp = W.pl[1].hp = 5;
         SpawnPlayer(&W.pl[1], V2(ACX + 120, ACY), -PI / 2);
     }
     SpawnPlayer(&W.pl[0], V2(ACX - 120, ACY), -PI / 2);
-    W.lives = 2; W.mult = 1; W.score = 0; W.nextLife = 100000;
+    W.lives = CD()->ships; W.mult = 1; W.score = 0; W.nextLife = 100000;
     W.puTimer = 6;
     StartWave(1);
 }
@@ -1119,6 +1372,7 @@ static void WorldStep(float realDt) {
     W.time += dt;
     GridUpdate(W.timeScale);
     bool shooter = W.mode == MODE_VS || W.mode == MODE_COOP;
+    if (shooter) WallsUpdate();
     if (W.hasWell && shooter) GridForceH(WellPos(), -2.5f - 1.2f * sinf(W.wellPulse * 4), 330, 0.04f);
     for (int k = 0; k < 2; k++) {
         Player *p = &W.pl[k];

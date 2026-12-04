@@ -2,22 +2,18 @@
 // healing tether, downed players and revives.
 
 enum { CM_OPEN, CM_PILLARS, CM_GRID, CM_CROSS, CM_RING, CM_CORRIDORS, CM_BUNKERS, CM_CROSSFIRE,
-       CM_SINGULARITY, CM_MAZE, CM_SHIFTING, CM_ZONE, CM_COUNT };
+       CM_SINGULARITY, CM_MAZE, CM_SHIFTING, CM_ZONE, CM_PISTONS, CM_ORBIT, CM_SWEEPER, CM_SLIDERS, CM_COUNT };
 static const char *CM_NAMES[CM_COUNT] = { "OPEN FIELD", "PILLARS", "THE GRID", "CROSS", "RING", "CORRIDORS",
-    "BUNKERS", "CROSSFIRE", "SINGULARITY", "MAZE", "SHIFTING WALLS", "CLOSING ZONE" };
+    "BUNKERS", "CROSSFIRE", "SINGULARITY", "MAZE", "SHIFTING WALLS", "CLOSING ZONE", "PISTONS", "ORBIT", "SWEEPER", "SLIDERS" };
 static const Color CM_COL[CM_COUNT] = {
     { 120, 80, 255, 255 }, { 40, 200, 255, 255 }, { 40, 150, 255, 255 }, { 255, 200, 40, 255 },
     { 0, 255, 200, 255 }, { 255, 120, 40, 255 }, { 60, 255, 140, 255 }, { 255, 140, 30, 255 },
-    { 255, 40, 120, 255 }, { 180, 255, 60, 255 }, { 255, 60, 220, 255 }, { 255, 60, 60, 255 } };
-static const int CM_TRACK[CM_COUNT] = { 0, 5, 0, 4, 4, 2, 5, 4, 3, 2, 6, 3 };
+    { 255, 40, 120, 255 }, { 180, 255, 60, 255 }, { 255, 60, 220, 255 }, { 255, 60, 60, 255 },
+    { 255, 220, 40, 255 }, { 0, 255, 200, 255 }, { 255, 90, 160, 255 }, { 90, 200, 255, 255 } };
+static const int CM_TRACK[CM_COUNT] = { 0, 5, 0, 4, 4, 2, 5, 4, 3, 2, 6, 3, 2, 4, 6, 5 };
 
 static const char *CoopMapName(int m) { return (m >= 0 && m < CM_COUNT) ? CM_NAMES[m] : ""; }
 
-static void AddMovingWall(float x, float y, float w, float h, int axis, float amp, float freq, float phase) {
-    AddWall(x, y, w, h);
-    Wall *wl = &W.walls[W.nWalls - 1];
-    wl->moveAxis = axis; wl->moveAmp = amp; wl->moveFreq = freq; wl->movePhase = phase;
-}
 
 static void BuildCoopMap(int m, float rise) {
     W.nWalls = 0; W.hasWell = false; W.zoneMap = false;
@@ -61,6 +57,17 @@ static void BuildCoopMap(int m, float rise) {
             AddMovingWall(ACX - 200, ACY - 18, 400, 36, 0, 260, 0.15f, PI / 2);
             break;
         case CM_ZONE: W.zoneMap = true; break;
+        case CM_PISTONS: BuildPistons(); break;
+        case CM_ORBIT: BuildOrbit(); break;
+        case CM_SWEEPER:
+            AddMovingWall(AL, ACY - 18, (ACX - 150) - AL, 36, 1, 280, 0.05f, 0);
+            AddMovingWall(ACX + 150, ACY - 18, AR - (ACX + 150), 36, 1, 280, 0.05f, 0);
+            AddWall(AL + 300, ACY - 30, 60, 60); AddWall(AR - 360, ACY - 30, 60, 60);
+            break;
+        case CM_SLIDERS:
+            for (int row = -1; row <= 1; row++) for (int i = 0; i < 4; i++)
+                AddMovingWall(ACX - 570 + i * 380 - 30, ACY + row * 260 - 30, 60, 60, 0, 190, 0.12f, row == 0 ? PI : 0);
+            break;
         default: break;
     }
     W.map = m;
@@ -71,14 +78,15 @@ static void BuildCoopMap(int m, float rise) {
 }
 
 static int PickCoopMap(int wave) {
-    if (wave <= 1 || wave % 5 == 0) return CM_OPEN;
-    int pool[CM_COUNT], n = 0;
-    int t1[] = { CM_PILLARS, CM_GRID, CM_CROSS, CM_RING };
-    int t2[] = { CM_CORRIDORS, CM_BUNKERS, CM_CROSSFIRE, CM_SINGULARITY };
-    int t3[] = { CM_MAZE, CM_SHIFTING, CM_ZONE };
-    for (int i = 0; i < 4; i++) pool[n++] = t1[i];
-    if (wave >= 5) for (int i = 0; i < 4; i++) pool[n++] = t2[i];
-    if (wave >= 9) for (int i = 0; i < 3; i++) pool[n++] = t3[i];
+    if (wave <= 1 || wave % 5 == 0) return CM_OPEN;   // swarm and boss waves get room to move
+    // moving-wall maps are listed twice so they come up more often
+    int pool[40], n = 0;
+    int t1[] = { CM_PILLARS, CM_GRID, CM_CROSS, CM_RING, CM_SLIDERS, CM_SLIDERS };
+    int t2[] = { CM_CORRIDORS, CM_BUNKERS, CM_CROSSFIRE, CM_SINGULARITY, CM_SHIFTING, CM_SHIFTING, CM_PISTONS, CM_PISTONS, CM_ORBIT, CM_ORBIT };
+    int t3[] = { CM_MAZE, CM_ZONE, CM_SWEEPER, CM_SWEEPER };
+    for (int i = 0; i < 6; i++) pool[n++] = t1[i];
+    if (wave >= 4) for (int i = 0; i < 10; i++) pool[n++] = t2[i];
+    if (wave >= 8) for (int i = 0; i < 4; i++) pool[n++] = t3[i];
     for (int tries = 0; tries < 10; tries++) { int m = pool[rand() % n]; if (m != W.map) return m; }
     return pool[0];
 }
@@ -145,14 +153,6 @@ static Vector2 FlowDir(Vector2 pos) {
 
 //------------------------------------------------------------------ map transitions and moving walls
 static void CoopMapsUpdate(float dt, float realDt) {
-    // moving walls
-    for (int i = 0; i < W.nWalls; i++) {
-        Wall *wl = &W.walls[i];
-        if (wl->moveAmp <= 0) continue;
-        float off = sinf(W.time * 2 * PI * wl->moveFreq + wl->movePhase) * wl->moveAmp;
-        wl->r = wl->base;
-        if (wl->moveAxis == 0) wl->r.x += off; else wl->r.y += off;
-    }
     // closing zone
     if (W.zoneMap && W.phase == PH_FIGHT) {
         if (W.stormInset == 0) { PlaySfx(SFX_STORM, 0.6f, 1); AddText(V2(ACX, ACY - 160), "ZONE CLOSING", C_RED, 64, 2.0f); }
@@ -204,7 +204,7 @@ static void TetherUpdate(float dt) {
         Player *p = &W.pl[k];
         if (p->hp < p->maxHp) {
             p->healT += dt;
-            if (p->healT >= 2.5f) {
+            if (p->healT >= CD()->heal) {
                 p->healT = 0; p->hp += 1;
                 PlaySfx(SFX_HEAL, 0.5f, 1 + k * 0.1f);
                 Burst(p->pos, 18, 60, 260, C_GREEN, 0.6f, PK_DOT);
@@ -225,7 +225,7 @@ static void TetherUpdate(float dt) {
         float t = Vector2DotProduct(rel, d);
         if (t < 0 || t > len) continue;
         if (Vector2Length(Vector2Subtract(rel, Vector2Scale(d, t))) < e->radius + 8) {
-            e->hp -= (e->type == E_WELL ? 1.5f : 3.0f) * dt; e->hitFlash = 0.6f;
+            e->hp -= (e->type == E_WELL || e->type == E_BOSS ? 1.5f : 3.0f) * dt; e->hitFlash = 0.6f;
             if (frand() < 0.4f) Emit(PK_SPARK, e->pos, VAng(frange(0, 6.28f), frange(150, 400)), 0.25f, 2, ColLerp(C_P1, C_P2, t / len), 4);
             if (W.tetherZap <= 0) { W.tetherZap = 0.12f; PlaySfx(SFX_ZAP, 0.25f, frange(0.9f, 1.2f)); }
             if (e->hp <= 0) KillEnemy(e, -2);
@@ -261,7 +261,7 @@ static void DrawTether(void) {
 
 //------------------------------------------------------------------ downed / revive
 static void DownPlayer(Player *v) {
-    v->alive = false; v->downed = true; v->downT = 10; v->reviveT = 0; v->deaths++;
+    v->alive = false; v->downed = true; v->downT = CD()->down; v->reviveT = 0; v->deaths++;
     v->vel = V2(0, 0);
     Explosion(v->pos, v->col, 1.0f);
     AddRing(v->pos, 300, 0.7f, 10, v->col);
@@ -278,7 +278,7 @@ static void DownPlayer(Player *v) {
     v->weapon = W_BLASTER; v->shieldT = 0;
     for (int i = 0; i < MAX_ENEMIES; i++) {
         Enemy *e = &W.en[i];
-        if (e->active && e->type != E_WELL && Vector2Distance(e->pos, v->pos) < 200) { Explosion(e->pos, E_COL[e->type], 0.5f); e->active = false; }
+        if (e->active && e->type != E_WELL && e->type != E_BOSS && Vector2Distance(e->pos, v->pos) < CD()->clearR) { Explosion(e->pos, E_COL[e->type], 0.5f); e->active = false; }
     }
     SlowMo(0.35f, 0.7f);
 }
@@ -290,7 +290,7 @@ static void DownedUpdate(Player *p, float dt) {
     if (mateUp && Vector2Distance(mate->pos, p->pos) < 110) {
         p->reviveT += dt;
         if (frand() < 0.5f) Emit(PK_DOT, Vector2Lerp(mate->pos, p->pos, frand()), V2(0, 0), 0.4f, 18, C_GREEN, 0);
-        if (p->reviveT >= 1.6f) {
+        if (p->reviveT >= CD()->revive) {
             p->downed = false; p->alive = true; p->hp = 3; p->invuln = 2.0f; p->spawnT = 0.3f;
             p->dashCD = 0; p->fireCD = 0.3f; p->hitFlash = 1;
             PlayerTrailReset(p);
@@ -324,7 +324,7 @@ static void DrawDowned(Player *p) {
     Glow(p->pos, 120, ColA(p->col, 0.25f * blink));
     PolyLine(SHIP_PTS, 4, p->pos, p->angle, 1.25f, 3, ColA(grey, 0.9f), true);
     // bleed-out ring
-    float k = Clamp(p->downT / 10.0f, 0, 1);
+    float k = Clamp(p->downT / CD()->down, 0, 1);
     int segs = (int)(40 * k);
     for (int s = 0; s < segs; s++) {
         float a = -PI / 2 + s * 2 * PI / 40;
@@ -332,7 +332,7 @@ static void DrawDowned(Player *p) {
     }
     // revive progress
     if (p->reviveT > 0) {
-        float r = Clamp(p->reviveT / 1.6f, 0, 1);
+        float r = Clamp(p->reviveT / CD()->revive, 0, 1);
         int rs = (int)(40 * r);
         for (int s = 0; s < rs; s++) {
             float a = -PI / 2 + s * 2 * PI / 40;
