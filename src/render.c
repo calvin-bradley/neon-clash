@@ -1,0 +1,375 @@
+// NEON CLASH - world and HUD drawing
+
+static const Vector2 SHIP_PTS[4] = { { 26, 0 }, { -16, -17 }, { -8, 0 }, { -16, 17 } };
+
+static void DrawWalls(void) {
+    for (int i = 0; i < W.nWalls; i++) DrawRectangleRec(W.walls[i].r, (Color){ 8, 9, 26, 240 });
+    // storm fill
+    if (W.mode == MODE_VS && W.stormInset > 0) {
+        float ix = W.stormInset, iy = W.stormInset * 0.55f;
+        Color sc = ColA(C_RED, 0.16f + 0.05f * sinf(A.t * 8));
+        DrawRectangleRec((Rectangle){ AL, AT, AR - AL, iy }, sc);
+        DrawRectangleRec((Rectangle){ AL, AB - iy, AR - AL, iy }, sc);
+        DrawRectangleRec((Rectangle){ AL, AT + iy, ix, AB - AT - 2 * iy }, sc);
+        DrawRectangleRec((Rectangle){ AR - ix, AT + iy, ix, AB - AT - 2 * iy }, sc);
+    }
+}
+
+static void DrawNeonRect(Rectangle r, Color c, float bright) {
+    DrawRectangleLinesEx((Rectangle){ r.x - 3, r.y - 3, r.width + 6, r.height + 6 }, 8, ColA(c, 0.18f * bright));
+    DrawRectangleLinesEx(r, 3.5f, ColA(c, bright));
+    DrawRectangleLinesEx((Rectangle){ r.x + 1, r.y + 1, r.width - 2, r.height - 2 }, 1.2f, ColA(ColLerp(c, WHITE, 0.7f), bright));
+}
+
+static void DrawWallEdges(void) {
+    Color c = W.accent;
+    DrawNeonRect((Rectangle){ AL - 4, AT - 4, AR - AL + 8, AB - AT + 8 }, c, 0.9f);
+    for (int i = 0; i < W.nWalls; i++) {
+        Rectangle r = W.walls[i].r;
+        DrawNeonRect(r, c, 1.0f);
+        Rectangle in = { r.x + 9, r.y + 9, r.width - 18, r.height - 18 };
+        if (in.width > 4 && in.height > 4) DrawRectangleLinesEx(in, 1.5f, ColA(c, 0.35f));
+    }
+    if (W.mode == MODE_VS && W.stormInset > 0) {
+        float ix = W.stormInset, iy = W.stormInset * 0.55f;
+        Rectangle in = { AL + ix, AT + iy, (AR - AL) - 2 * ix, (AB - AT) - 2 * iy };
+        DrawNeonRect(in, C_RED, 0.7f + 0.3f * sinf(A.t * 10));
+    }
+}
+
+static void DrawWell(void) {
+    if (!W.hasWell) return;
+    Vector2 c = WellPos();
+    float p = W.wellPulse;
+    Glow(c, 420 + sinf(p * 4) * 30, ColA(ARENA_COL[3], 0.35f));
+    for (int i = 0; i < 4; i++) {
+        float r = 50 + fmodf(p * 60 + i * 45, 180);
+        NeonCircle(c, r, ARENA_COL[3], 0.5f * (1 - (r - 50) / 180), 36);
+    }
+    NeonCircle(c, 50, WHITE, 1, 40);
+    DrawCircleV(c, 44, (Color){ 0, 0, 0, 255 });
+    for (int i = 0; i < 8; i++) {
+        float a = p * 2 + i * PI / 4;
+        DrawLineEx(Vector2Add(c, VAng(a, 58)), Vector2Add(c, VAng(a + 0.3f, 72)), 3, ColA(ARENA_COL[3], 0.8f));
+    }
+}
+
+static void DrawPowerUps(void) {
+    for (int i = 0; i < MAX_POWERUPS; i++) {
+        PowerUp *u = &W.pu[i];
+        if (!u->active) continue;
+        float blink = u->life < 3 ? (fmodf(u->life * 6, 1) < 0.5f ? 0.3f : 1) : 1;
+        float s = 1 + 0.1f * sinf(u->t * 6);
+        if (u->t < 0.3f) s *= u->t / 0.3f;
+        Color c = PU_COL[u->type];
+        Vector2 hex[6]; for (int k = 0; k < 6; k++) hex[k] = VAng(k * PI / 3, 30);
+        Glow(u->pos, 140 * s, ColA(c, 0.35f * blink));
+        NeonPoly(hex, 6, u->pos, u->t * 1.5f, s, c, blink);
+        NeonPoly(hex, 6, u->pos, -u->t * 2.0f, s * 0.6f, c, blink * 0.6f);
+    }
+}
+
+static void DrawPowerUpLetters(void) {
+    for (int i = 0; i < MAX_POWERUPS; i++) {
+        PowerUp *u = &W.pu[i];
+        if (!u->active || u->t < 0.2f) continue;
+        float blink = u->life < 3 ? (fmodf(u->life * 6, 1) < 0.5f ? 0.3f : 1) : 1;
+        TxtC(fUI, PU_LETTER[u->type], u->pos.x, u->pos.y + 2, 34, ColA(WHITE, blink));
+    }
+}
+
+static void DrawEnemy(Enemy *e) {
+    Color c = ColLerp(E_COL[e->type], WHITE, e->hitFlash * 0.8f);
+    float r = e->radius;
+    if (e->spawnT > 0) {
+        float k = e->spawnT;
+        float blink = fmodf(k * 10, 1) < 0.5f ? 1 : 0.4f;
+        NeonCircle(e->pos, r * (1 + k * 3), c, (1 - k * 0.8f) * blink, 20);
+        Glow(e->pos, r * 3, ColA(c, 0.3f * (1 - k)));
+        return;
+    }
+    Glow(e->pos, r * 4.5f, ColA(c, 0.28f));
+    switch (e->type) {
+        case E_DRIFTER: {
+            Vector2 d[4] = { { 0, -1 }, { 0.75f, 0 }, { 0, 1 }, { -0.75f, 0 } };
+            NeonPoly(d, 4, e->pos, e->angle, r, c, 1);
+            NeonPoly(d, 4, e->pos, e->angle, r * 0.45f, c, 0.7f);
+        } break;
+        case E_SEEKER: {
+            Vector2 sq[4] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+            NeonPoly(sq, 4, e->pos, e->angle, r * 0.8f, c, 1);
+            NeonPoly(sq, 4, e->pos, -e->angle + PI / 4, r * 0.5f, c, 0.8f);
+        } break;
+        case E_DODGER: {
+            Vector2 sq[4] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+            NeonPoly(sq, 4, e->pos, e->angle * 0.3f, r * 0.85f, c, 1);
+            Vector2 cr[4] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            float cs = cosf(e->angle), sn = sinf(e->angle);
+            for (int k = 0; k < 4; k += 2) {
+                Vector2 a = { cr[k].x * cs - cr[k].y * sn, cr[k].x * sn + cr[k].y * cs };
+                Vector2 b = { cr[k + 1].x * cs - cr[k + 1].y * sn, cr[k + 1].x * sn + cr[k + 1].y * cs };
+                DrawLineEx(Vector2Add(e->pos, Vector2Scale(a, r * 0.8f)), Vector2Add(e->pos, Vector2Scale(b, r * 0.8f)), 2.5f, c);
+            }
+        } break;
+        case E_SPLITTER: case E_MINI: {
+            Vector2 hex[6]; for (int k = 0; k < 6; k++) hex[k] = VAng(k * PI / 3, 1);
+            NeonPoly(hex, 6, e->pos, e->angle, r, c, 1);
+            if (e->type == E_SPLITTER) {
+                Vector2 tri[3]; for (int k = 0; k < 3; k++) tri[k] = VAng(k * 2 * PI / 3, 1);
+                NeonPoly(tri, 3, e->pos, -e->angle * 2, r * 0.55f, c, 0.8f);
+            }
+        } break;
+        case E_GUNNER: {
+            Vector2 tri[3] = { { 1.2f, 0 }, { -0.8f, -0.9f }, { -0.8f, 0.9f } };
+            NeonPoly(tri, 3, e->pos, e->angle, r, c, 1);
+            NeonPoly(tri, 3, e->pos, e->angle, r * 0.45f, WHITE, 0.6f + 0.4f * (e->fireCD < 0.4f ? 1 : 0));
+        } break;
+        case E_WELL: {
+            float grow = 1 + e->t * 0.03f;
+            float danger = e->t > 11 ? (fmodf(e->t * 8, 1) < 0.5f ? 1 : 0.4f) : 1;
+            Glow(e->pos, r * 9 * grow, ColA(c, 0.25f * danger));
+            for (int k = 0; k < 3; k++) {
+                float rr = r * grow * (1.3f + fmodf(e->t * 0.8f + k * 0.33f, 1.0f) * 2.2f);
+                NeonCircle(e->pos, rr, c, 0.6f * (1 - (rr / (r * grow) - 1.3f) / 2.2f), 32);
+            }
+            NeonCircle(e->pos, r * grow, ColLerp(c, WHITE, 0.4f), danger, 36);
+            DrawCircleV(e->pos, r * grow * 0.85f, (Color){ 0, 0, 0, 255 });
+            float hpk = e->hp / e->maxHp;
+            for (int k = 0; k < 24; k++) if (k < hpk * 24) {
+                float a = e->angle + k * 2 * PI / 24;
+                DrawLineEx(Vector2Add(e->pos, VAng(a, r * grow + 8)), Vector2Add(e->pos, VAng(a + 0.15f, r * grow + 8)), 3, c);
+            }
+        } break;
+    }
+}
+
+static void DrawBullets(void) {
+    for (int i = 0; i < MAX_BULLETS; i++) {
+        Bullet *b = &W.bullets[i];
+        if (!b->active) continue;
+        Vector2 dir = Vector2Normalize(b->vel);
+        if (b->kind == BK_ENEMY) {
+            float s = 1 + 0.25f * sinf(b->age * 25);
+            Glow(b->pos, 60 * s, ColA(b->col, 0.6f));
+            NeonCircle(b->pos, b->radius * s, b->col, 1, 10);
+            continue;
+        }
+        if (b->kind == BK_MISSILE) {
+            Vector2 tri[3] = { { 14, 0 }, { -8, -7 }, { -8, 7 } };
+            Glow(b->pos, 70, ColA(b->col, 0.5f));
+            NeonPoly(tri, 3, b->pos, atan2f(dir.y, dir.x), 1, b->col, 1);
+            continue;
+        }
+        Vector2 tail = Vector2Subtract(b->pos, Vector2Scale(b->vel, 0.022f));
+        Glow(b->pos, 54, ColA(b->col, 0.55f));
+        DrawLineEx(tail, b->pos, b->radius * 1.6f, ColA(b->col, 0.85f));
+        DrawLineEx(Vector2Lerp(tail, b->pos, 0.4f), b->pos, b->radius * 0.6f, WHITE);
+    }
+}
+
+static void DrawPlayer(Player *p) {
+    if (!p->active || !p->alive) return;
+    float blink = 1;
+    if (p->invuln > 0 && p->spawnT <= 0) blink = fmodf(A.t * 16, 1) < 0.5f ? 0.35f : 1;
+    // trail
+    for (int i = 0; i < TRAIL_LEN - 1; i++) {
+        int a = (p->trailHead - i + TRAIL_LEN) % TRAIL_LEN, b = (p->trailHead - i - 1 + TRAIL_LEN) % TRAIL_LEN;
+        float k = 1 - (float)i / TRAIL_LEN;
+        DrawLineEx(p->trail[a], p->trail[b], 10 * k + 1, ColA(p->col, 0.45f * k * blink));
+    }
+    float scale = 1.25f + p->spawnT * 2.5f;
+    Glow(p->pos, 150, ColA(p->col, 0.45f * blink));
+    Color c = ColLerp(p->col, WHITE, p->hitFlash);
+    if (p->dashT > 0) c = ColLerp(c, WHITE, 0.5f);
+    NeonPoly(SHIP_PTS, 4, p->pos, p->angle, scale, c, blink * (1 - p->spawnT));
+    Glow(Vector2Add(p->pos, VAng(p->angle, 2)), 26, ColA(WHITE, 0.8f * blink));
+    // aim reticle
+    Vector2 r0 = Vector2Add(p->pos, Vector2Scale(p->aimDir, 46)), r1 = Vector2Add(p->pos, Vector2Scale(p->aimDir, 64));
+    DrawLineEx(r0, r1, 3, ColA(p->col, 0.5f * blink));
+    // weapon timer ring
+    if (p->weapon != W_BLASTER) {
+        float k = Clamp(p->weaponT / 12.0f, 0, 1);
+        int segs = (int)(32 * k);
+        Color wc = PU_COL[p->weapon == W_SPREAD ? PU_SPREAD : p->weapon == W_RAPID ? PU_RAPID : p->weapon == W_RAIL ? PU_RAIL : PU_HOMING];
+        for (int s = 0; s < segs; s++) {
+            float a = -PI / 2 + s * 2 * PI / 32;
+            DrawLineEx(Vector2Add(p->pos, VAng(a, 40)), Vector2Add(p->pos, VAng(a + 2 * PI / 32 * 0.7f, 40)), 3, ColA(wc, 0.8f));
+        }
+    }
+    if (p->shieldT > 0) {
+        float sb = p->shieldT < 2 ? (fmodf(p->shieldT * 8, 1) < 0.5f ? 0.3f : 1) : 1;
+        NeonCircle(p->pos, 34 + sinf(A.t * 8) * 2, PU_COL[PU_SHIELD], 0.8f * sb, 28);
+        Glow(p->pos, 110, ColA(PU_COL[PU_SHIELD], 0.25f * sb));
+    }
+    // dash ready pip
+    if (p->dashCD <= 0) Glow(Vector2Subtract(p->pos, Vector2Scale(p->aimDir, 22)), 16, ColA(WHITE, 0.6f));
+}
+
+static Camera2D WorldCamera(void) {
+    float rs = A.renderScale;
+    float sh = W.trauma * W.trauma;
+    float sx = (sinf(A.t * 53.1f) + sinf(A.t * 31.7f) * 0.6f) * 28 * sh;
+    float sy = (sinf(A.t * 47.3f + 1) + sinf(A.t * 27.9f) * 0.6f) * 28 * sh;
+    Vector2 center = V2(VW * 0.5f, VH * 0.5f);
+    Vector2 focus = Vector2Lerp(center, W.camFocus, W.camFocusW * 0.6f);
+    float zoom = 1 + (W.camZoom - 1) * W.camFocusW + W.zoomPunch;
+    Camera2D cam = { 0 };
+    cam.target = focus;
+    cam.offset = V2(VW * rs * 0.5f + sx * rs, VH * rs * 0.5f + sy * rs);
+    cam.zoom = rs * zoom;
+    cam.rotation = sh * sinf(A.t * 23) * 1.5f;
+    return cam;
+}
+
+static void WorldDraw(void) {
+    Color gb = ColLerp(C_GRID, W.accent, 0.25f);
+    GridDraw(gb, 1);
+    DrawWalls();
+    BeginBlendMode(BLEND_ADDITIVE);
+    DrawWallEdges();
+    DrawWell();
+    DrawPowerUps();
+    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active) DrawEnemy(&W.en[i]);
+    DrawBullets();
+    FxDraw();
+    DrawPlayer(&W.pl[0]);
+    DrawPlayer(&W.pl[1]);
+    EndBlendMode();
+    DrawPowerUpLetters();
+    FxDrawTexts();
+}
+
+//------------------------------------------------------------------ HUD
+static const char *PlayerName(int i) { return i == 0 ? "CYAN" : "MAGENTA"; }
+
+static void HpBar(float x, float y, float w, float h, Player *p, bool right) {
+    DrawRectangleRec((Rectangle){ x, y, w, h }, (Color){ 20, 20, 40, 220 });
+    float k = Clamp(p->hp / p->maxHp, 0, 1), kd = Clamp(p->dispHp / p->maxHp, 0, 1);
+    float hw = w - 4;
+    if (right) {
+        DrawRectangleRec((Rectangle){ x + 2 + hw * (1 - kd), y + 2, hw * kd, h - 4 }, ColA(WHITE, 0.8f));
+        DrawRectangleRec((Rectangle){ x + 2 + hw * (1 - k), y + 2, hw * k, h - 4 }, p->hp < 3 ? ColLerp(p->col, C_RED, 0.5f + 0.5f * sinf(A.t * 12)) : p->col);
+    } else {
+        DrawRectangleRec((Rectangle){ x + 2, y + 2, hw * kd, h - 4 }, ColA(WHITE, 0.8f));
+        DrawRectangleRec((Rectangle){ x + 2, y + 2, hw * k, h - 4 }, p->hp < 3 ? ColLerp(p->col, C_RED, 0.5f + 0.5f * sinf(A.t * 12)) : p->col);
+    }
+    for (int i = 1; i < 10; i++) DrawRectangleRec((Rectangle){ x + 2 + hw * i / 10.0f - 1, y + 2, 2, h - 4 }, (Color){ 4, 4, 14, 200 });
+    DrawRectangleLinesEx((Rectangle){ x, y, w, h }, 2, ColA(p->col, 0.8f));
+}
+
+static void WeaponTag(float x, float y, Player *p, bool right) {
+    char buf[48];
+    if (p->weapon == W_BLASTER) snprintf(buf, sizeof(buf), "BLASTER");
+    else snprintf(buf, sizeof(buf), "%s  %.0f", WEAPON_NAMES[p->weapon], ceilf(p->weaponT));
+    Color wc = p->weapon == W_BLASTER ? C_DIM : PU_COL[p->weapon == W_SPREAD ? PU_SPREAD : p->weapon == W_RAPID ? PU_RAPID : p->weapon == W_RAIL ? PU_RAIL : PU_HOMING];
+    Txt(fUI, buf, x, y, 30, wc, right ? 2 : 0);
+    if (p->shieldT > 0) Txt(fUI, "SHIELD", right ? x - TxtW(fUI, buf, 30) - 24 : x + TxtW(fUI, buf, 30) + 24, y, 30, PU_COL[PU_SHIELD], right ? 2 : 0);
+}
+
+static void DrawHudVersus(void) {
+    for (int k = 0; k < 2; k++) {
+        Player *p = &W.pl[k];
+        bool right = k == 1;
+        float x = right ? VW - 60 : 60;
+        char name[32]; snprintf(name, sizeof(name), "%s%s", PlayerName(k), p->cpu ? "  CPU" : "");
+        Txt(fUI, name, x, 30, 40, p->col, right ? 2 : 0);
+        // round pips
+        float nx = right ? x - TxtW(fUI, name, 40) - 30 : x + TxtW(fUI, name, 40) + 30;
+        for (int r = 0; r < W.firstTo; r++) {
+            float px = right ? nx - r * 30 : nx + r * 30;
+            Vector2 dm[4] = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } };
+            if (r < p->roundWins) { PolyLine(dm, 4, V2(px, 32), 0, 11, 3, p->col, true); DrawCircleV(V2(px, 32), 6, p->col); }
+            else PolyLine(dm, 4, V2(px, 32), 0, 11, 2, ColA(C_DIM, 0.5f), true);
+        }
+        HpBar(right ? VW - 60 - 620 : 60, 56, 620, 22, p, right);
+        WeaponTag(right ? VW - 60 : 60, 96, p, right);
+    }
+    char buf[32];
+    if (W.attract) snprintf(buf, sizeof(buf), "DEMO");
+    else snprintf(buf, sizeof(buf), "ROUND %d", W.round);
+    TxtC(fUI, buf, VW / 2, 34, 36, C_DIM);
+    int secs = (int)W.roundTime;
+    if (W.stormInset > 0) TxtC(fUI, "SUDDEN DEATH", VW / 2, 78, 38, ColA(C_RED, 0.6f + 0.4f * sinf(A.t * 10)));
+    else { snprintf(buf, sizeof(buf), "%d:%02d", secs / 60, secs % 60); TxtC(fUI, buf, VW / 2, 78, 40, WHITE); }
+}
+
+static long BestScore(void) { return HS[0].score; }
+
+static void DrawHudCoop(void) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%ld", W.score);
+    TxtC(fBig, buf, VW / 2, 46, 76, WHITE);
+    snprintf(buf, sizeof(buf), "WAVE %d", W.wave);
+    TxtC(fUI, buf, VW / 2, 96, 30, C_DIM);
+    // multiplier
+    snprintf(buf, sizeof(buf), "x%d", W.mult);
+    Txt(fBig, buf, 60, 46, 70, C_GOLD, 0);
+    float need = 8 + W.mult * 4;
+    float k = W.mult >= 10 ? 1 : W.multKills / need;
+    DrawRectangleRec((Rectangle){ 60, 86, 200, 8 }, (Color){ 30, 30, 50, 255 });
+    DrawRectangleRec((Rectangle){ 60, 86, 200 * k, 8 }, C_GOLD);
+    // ships
+    Txt(fUI, "SHIPS", 330, 40, 28, C_DIM, 0);
+    for (int i = 0; i < W.lives && i < 10; i++) PolyLine(SHIP_PTS, 4, V2(345 + i * 38, 80), -PI / 2, 0.8f, 2.5f, C_GREEN, true);
+    // weapons
+    for (int kk = 0; kk < 2; kk++) {
+        Player *p = &W.pl[kk];
+        if (!p->active) continue;
+        float y = kk == 0 ? 40 : 84;
+        snprintf(buf, sizeof(buf), "%s%s", PlayerName(kk), p->cpu ? " CPU" : "");
+        Txt(fUI, buf, VW - 470, y, 30, p->col, 0);
+        if (!p->alive && p->respawnT > 0) Txt(fUI, "RESPAWNING", VW - 60, y, 30, C_DIM, 2);
+        else if (!p->alive) Txt(fUI, "OUT", VW - 60, y, 30, C_RED, 2);
+        else WeaponTag(VW - 60, y, p, true);
+    }
+    snprintf(buf, sizeof(buf), "HI %ld", (long)fmax(BestScore(), W.score));
+    Txt(fUI, buf, VW / 2 + 260, 40, 28, C_DIM, 0);
+}
+
+static void BigCenter(const char *s, float y, float size, Color c, float scale, float alpha) {
+    Font f = fTitle;
+    float sz = size * scale;
+    TxtC(f, s, VW / 2 - 4, y, sz, ColA(C_P2, 0.55f * alpha));
+    TxtC(f, s, VW / 2 + 4, y, sz, ColA(C_P1, 0.55f * alpha));
+    TxtC(f, s, VW / 2, y, sz, ColA(c, alpha));
+}
+
+static void DrawPhaseOverlay(void) {
+    char buf[64];
+    if (W.mode == MODE_VS) {
+        if (W.phase == PH_COUNTDOWN) {
+            snprintf(buf, sizeof(buf), "ROUND %d  -  %s", W.round, ARENA_NAMES[W.arena]);
+            TxtC(fUI, buf, VW / 2, ACY - 180, 48, W.accent);
+            int n = 3 - (int)W.phaseT; float f = fmodf(W.phaseT, 1);
+            snprintf(buf, sizeof(buf), "%d", n < 1 ? 1 : n);
+            BigCenter(buf, ACY, 150, WHITE, 1.6f - f * 0.6f, 1 - f * 0.6f);
+        } else if (W.phase == PH_FIGHT && W.roundTime < 0.8f) {
+            float f = W.roundTime / 0.8f;
+            BigCenter("FIGHT", ACY, 150, WHITE, 1 + f * 0.4f, 1 - f);
+        } else if (W.phase == PH_ROUNDEND && W.phaseT > 0.7f) {
+            float a = Clamp((W.phaseT - 0.7f) * 3, 0, 1);
+            Player *w = &W.pl[W.lastWinner];
+            snprintf(buf, sizeof(buf), "%s SCORES", PlayerName(W.lastWinner));
+            TxtC(fTitle, buf, VW / 2, ACY - 40, 90, ColA(w->col, a));
+            snprintf(buf, sizeof(buf), "%d  -  %d", W.pl[0].roundWins, W.pl[1].roundWins);
+            TxtC(fBig, buf, VW / 2, ACY + 60, 90, ColA(WHITE, a));
+        }
+    } else {
+        if (W.phase == PH_WAVEINTRO) {
+            float a = W.phaseT < 0.3f ? W.phaseT / 0.3f : (W.phaseT > 1.4f ? (1.8f - W.phaseT) / 0.4f : 1);
+            snprintf(buf, sizeof(buf), "WAVE %d", W.wave);
+            BigCenter(buf, ACY - 40, 140, WHITE, 1, a);
+            const char *sub = NULL;
+            if (W.wave % 5 == 0) sub = "SWARM INCOMING";
+            else if (W.wave == 2) sub = "NEW: DODGERS - THEY SIDESTEP YOUR SHOTS";
+            else if (W.wave == 3) sub = "NEW: SPLITTERS - BREAK INTO THREE";
+            else if (W.wave == 4) sub = "NEW: GUNNERS - THEY SHOOT BACK";
+            else if (W.wave == 6) sub = "NEW: SINGULARITIES - KILL THEM BEFORE THEY OVERLOAD";
+            else if (W.wave == 1) sub = "SURVIVE TOGETHER";
+            if (sub) TxtC(fUI, sub, VW / 2, ACY + 60, 44, ColA(C_GOLD, a));
+        } else if (W.phase == PH_WAVECLEAR) {
+            float a = Clamp(W.phaseT * 3, 0, 1);
+            BigCenter("WAVE CLEAR", ACY - 40, 110, C_GREEN, 1, a);
+        }
+    }
+}
