@@ -14,7 +14,7 @@
 #include <time.h>
 
 #define GAME_TITLE   "NEON CLASH"
-#define GAME_VERSION "1.0"
+#define GAME_VERSION "1.1"
 
 // Virtual resolution. Everything is laid out in this space.
 #define VW 1920
@@ -32,8 +32,8 @@
 #define MAX_PARTICLES 7000
 #define MAX_BULLETS   700
 #define MAX_ENEMIES   320
-#define MAX_POWERUPS  6
-#define MAX_WALLS     24
+#define MAX_POWERUPS  12
+#define MAX_WALLS     32
 #define MAX_TEXTS     40
 #define MAX_RINGS     48
 #define MAX_BEAMS     24
@@ -73,7 +73,7 @@ typedef struct {
     int musicVol, sfxVol;   // 0..10
     int shake;              // 0 off, 1 low, 2 full
     int bloom;              // 0 off, 1 low, 2 high
-    int scale;              // 0 100%, 1 75%, 2 50%
+    int scale;              // 0 auto, 1 100%, 2 85%, 3 75%, 4 50%
     int scanlines;          // 0/1
     int showFps;            // 0/1
     int rumble;             // 0/1
@@ -81,16 +81,21 @@ typedef struct {
     int p2Mode;             // vs: 0 human 1 cpu easy 2 cpu normal 3 cpu hard
     int arenaSel;           // index, last = random
     int coopP2;             // 0 human 1 cpu 2 none
+    int music;              // 0 auto, 1..NUM_TRACKS fixed track, NUM_TRACKS+1 shuffle, NUM_TRACKS+2 my music
+    int hkP2, hkFirstTo, hkPucks, hkWell, hkPowerups;
+    int boP2;               // 0 human 1 cpu 2 solo
 } Settings;
 
-typedef struct { char name[4]; int score; int wave; } HiScore;
+typedef struct { char name[4]; int score; int wave; int players; } HiScore;
 #define NUM_HISCORES 8
 
 typedef struct { int matches, winsP1, winsP2, bestStreak; } VsStats;
 
-static Settings S = { 7, 8, 2, 2, 0, 1, 0, 1, 0, 2, 0, 1 };
-static HiScore HS[NUM_HISCORES];
-static VsStats VSS;
+static Settings S = { 7, 8, 2, 2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 2, 0, 0, 0, 1, 0 };
+static HiScore HS[NUM_HISCORES];    // shooter co-op
+static HiScore HSB[NUM_HISCORES];   // breakout
+static VsStats VSS;                 // shooter versus
+static VsStats HKS;                 // air hockey
 
 //------------------------------------------------------------------ input
 enum { BTN_A, BTN_B, BTN_X, BTN_Y, BTN_LB, BTN_RB, BTN_START, BTN_BACK, BTN_GUIDE,
@@ -135,12 +140,12 @@ typedef struct { bool active; Vector2 pos; float t, dur, strength; } ShockFx;
 enum { W_BLASTER, W_SPREAD, W_RAPID, W_RAIL, W_HOMING, W_COUNT };
 static const char *WEAPON_NAMES[W_COUNT] = { "BLASTER", "SPREAD", "RAPID", "RAILGUN", "SWARM" };
 
-enum { PU_SPREAD, PU_RAPID, PU_RAIL, PU_HOMING, PU_SHIELD, PU_NOVA, PU_COUNT };
-static const char *PU_LETTER[PU_COUNT] = { "S", "R", "L", "M", "O", "N" };
-static const char *PU_NAMES[PU_COUNT]  = { "SPREAD", "RAPID FIRE", "RAILGUN", "SWARM MISSILES", "SHIELD", "NOVA BOMB" };
+enum { PU_SPREAD, PU_RAPID, PU_RAIL, PU_HOMING, PU_SHIELD, PU_NOVA, PU_REPAIR, PU_COUNT };
+static const char *PU_LETTER[PU_COUNT] = { "S", "R", "L", "M", "O", "N", "+" };
+static const char *PU_NAMES[PU_COUNT]  = { "SPREAD", "RAPID FIRE", "RAILGUN", "SWARM MISSILES", "SHIELD", "NOVA BOMB", "REPAIR" };
 static const Color PU_COL[PU_COUNT] = {
     { 255, 170, 40, 255 }, { 255, 240, 60, 255 }, { 120, 255, 255, 255 },
-    { 255, 90, 90, 255 }, { 90, 160, 255, 255 }, { 255, 255, 255, 255 } };
+    { 255, 90, 90, 255 }, { 90, 160, 255, 255 }, { 255, 255, 255, 255 }, { 70, 255, 140, 255 } };
 
 typedef struct {
     float strafeDir, strafeT, thinkT, reactT, wobbleT, dashLock;
@@ -164,6 +169,9 @@ typedef struct {
     PadRaw in, inPrev;
     AIState ai;
     int roundWins;
+    // co-op: health, downed and revive
+    bool downed, out;
+    float downT, reviveT, healT;
     // stats
     int shots, hits, dashes, pickups, kills, deaths;
     float dmgDealt;
@@ -188,9 +196,13 @@ typedef struct {
 } Enemy;
 
 typedef struct { bool active; Vector2 pos; int type; float life, t; } PowerUp;
-typedef struct { Rectangle r; } Wall;
+typedef struct {
+    Rectangle r, base;      // current and resting rectangle
+    float rise;             // 0 sunk into the grid .. 1 fully up (solid above 0.5)
+    float moveAmp, moveFreq, movePhase; int moveAxis;
+} Wall;
 
-enum { MODE_VS, MODE_COOP };
+enum { MODE_VS, MODE_COOP, MODE_HOCKEY, MODE_BREAKOUT };
 enum { PH_COUNTDOWN, PH_FIGHT, PH_ROUNDEND, PH_MATCHEND, PH_WAVEINTRO, PH_WAVECLEAR, PH_GAMEOVER };
 
 typedef struct {
@@ -216,6 +228,10 @@ typedef struct {
     Vector2 groupPos;
     int waveKills;
     bool newHi;
+    int map, nextMap, mapPhase; float mapT;   // co-op map rotation (mapPhase 0 idle, 1 sinking, 2 rising)
+    bool zoneMap; float tetherZap;
+    Color accentTarget;
+    int track;              // music track for this mode/map
     // juice
     float trauma, timeScale, slowT, hitStop, zoomPunch, aberr, flashA;
     Color flashC;
@@ -226,7 +242,7 @@ typedef struct {
 static World W;
 
 //------------------------------------------------------------------ app state
-enum { ST_TITLE, ST_VS_SETUP, ST_COOP_SETUP, ST_SETTINGS, ST_SCORES, ST_PLAY, ST_NAME, ST_HOWTO };
+enum { ST_TITLE, ST_VS_SETUP, ST_COOP_SETUP, ST_SETTINGS, ST_SCORES, ST_PLAY, ST_NAME, ST_HOWTO, ST_GAMES, ST_HK_SETUP, ST_BO_SETUP, ST_JUKEBOX };
 typedef struct {
     int state, prevState;
     int sel;
@@ -241,8 +257,16 @@ typedef struct {
     int fps;
     bool testMode; int testFrames; int testShotEvery;
     bool windowed;
-    float renderScale;
+    float renderScale, autoScale;
+    float cpuMs, frameMs; double frameStart;
+    int autoFrames; double autoAccum, autoCpu;
     float musicIntensity;
+    int nameTable;          // 0 shooter co-op, 1 breakout
+    int page;               // how-to / scores page
+    int gameSel;            // game picker
+    float attractT; int attractMode;
+    int jukeSel;
+    char msg[96]; float msgT;
 } App;
 static App A;
 
@@ -250,5 +274,6 @@ static App A;
 static void PlaySfx(int id, float vol, float pitch);
 static void Rumble(int dev, float lo, float hi, int ms);
 static void SaveData(void);
+static void ShowMsg(const char *s);
 
 #endif

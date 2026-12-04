@@ -11,6 +11,44 @@ static Shader shBright, shBlur, shComp;
 static int locBrightTexel, locBrightThr, locBlurDir, locCompB1, locCompB2, locCompB3, locCompBloom,
            locCompAberr, locCompFlash, locCompScan, locCompWaves, locCompAspect, locCompTime, locCompRes;
 static int rtW, rtH;
+static const Vector2 SHIP_PTS[4] = { { 26, 0 }, { -16, -17 }, { -8, 0 }, { -16, 17 } };
+static float SOLID_U = 0.6875f, SOLID_V = 0.375f;   // centre of the solid block in the atlas
+
+// Thick line drawn as a textured quad from the same atlas as the glow sprites, so lines and
+// sprites share one primitive type and one texture and batch into very few draw calls.
+static inline void QLine(Vector2 a, Vector2 b, float thick, Color c) {
+    float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    if (l2 < 1e-6f || c.a == 0) return;
+    float s = thick * 0.5f / sqrtf(l2), nx = -dy * s, ny = dx * s;
+    rlCheckRenderBatchLimit(4);
+    rlSetTexture(atlas.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(c.r, c.g, c.b, c.a);
+    rlTexCoord2f(SOLID_U, SOLID_V);
+    rlVertex2f(a.x - nx, a.y - ny);
+    rlVertex2f(a.x + nx, a.y + ny);
+    rlVertex2f(b.x + nx, b.y + ny);
+    rlVertex2f(b.x - nx, b.y - ny);
+    rlEnd();
+}
+
+// Filled disc as a fan of quads (keeps everything on the quad path)
+static void QDisc(Vector2 p, float r, Color c, int segs) {
+    rlCheckRenderBatchLimit(segs * 4);
+    rlSetTexture(atlas.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(c.r, c.g, c.b, c.a);
+    rlTexCoord2f(SOLID_U, SOLID_V);
+    for (int i = 0; i < segs; i++) {
+        float a0 = i * 2 * PI / segs, a1 = (i + 1) * 2 * PI / segs;
+        rlVertex2f(p.x, p.y);
+        rlVertex2f(p.x + cosf(a1) * r, p.y + sinf(a1) * r);
+        rlVertex2f(p.x + cosf(a0) * r, p.y + sinf(a0) * r);
+        rlVertex2f(p.x, p.y);
+    }
+    rlEnd();
+}
+static inline void QDiscV(Vector2 p, float r, Color c) { QDisc(p, r, c, 24); }
 
 #define GLSL_HEAD "#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" \
                   "varying vec2 fragTexCoord;\nvarying vec4 fragColor;\nuniform sampler2D texture0;\n"
@@ -86,8 +124,9 @@ static void FreeTargets(void) {
 
 static void MakeTargets(void) {
     FreeTargets();
-    float sc[3] = { 1.0f, 0.75f, 0.5f };
-    A.renderScale = sc[S.scale];
+    float sc[5] = { 1.0f, 1.0f, 0.85f, 0.75f, 0.5f };
+    A.renderScale = S.scale == 0 ? A.autoScale : sc[S.scale];
+    if (A.renderScale <= 0) A.renderScale = 1.0f;
     rtW = (int)(VW * A.renderScale); rtH = (int)(VH * A.renderScale);
     rtScene = MakeRT(rtW, rtH);
     rtHalfA = MakeRT(rtW / 2, rtH / 2); rtHalfB = MakeRT(rtW / 2, rtH / 2);
@@ -160,7 +199,7 @@ static void PolyLine(const Vector2 *pts, int n, Vector2 pos, float ang, float sc
     for (int i = 0; i < n + (closed ? 1 : 0); i++) {
         Vector2 q = pts[i % n];
         Vector2 w = { pos.x + (q.x * cs - q.y * sn) * scale, pos.y + (q.x * sn + q.y * cs) * scale };
-        if (i == 0) first = w; else DrawLineEx(prev, w, thick, c);
+        if (i == 0) first = w; else QLine(prev, w, thick, c);
         prev = w;
     }
     (void)first;
@@ -254,7 +293,7 @@ static void GridDraw(Color base, float alpha) {
             float h = Clamp((a->heat + b->heat) * 0.5f, 0, 1);
             Color c = ColLerp(base, gridHeatCol, h);
             c = ColA(c, (major ? 0.55f : 0.28f) * alpha + h * 0.6f);
-            DrawLineEx(a->pos, b->pos, th + h * 2, c);
+            QLine(a->pos, b->pos, th + h * 2, c);
         }
     }
     for (int i = 0; i < GX; i++) {
@@ -265,7 +304,7 @@ static void GridDraw(Color base, float alpha) {
             float h = Clamp((a->heat + b->heat) * 0.5f, 0, 1);
             Color c = ColLerp(base, gridHeatCol, h);
             c = ColA(c, (major ? 0.55f : 0.28f) * alpha + h * 0.6f);
-            DrawLineEx(a->pos, b->pos, th + h * 2, c);
+            QLine(a->pos, b->pos, th + h * 2, c);
         }
     }
 }
@@ -377,11 +416,11 @@ static void FxDraw(void) {
             case PK_SPARK: {
                 float sp = Vector2Length(p->vel);
                 Vector2 tail = Vector2Subtract(p->pos, Vector2Scale(p->vel, Clamp(0.03f, 0, 1) * (sp > 1 ? 1 : 0)));
-                DrawLineEx(tail, p->pos, p->size * (0.4f + k), ColA(p->col, k));
+                QLine(tail, p->pos, p->size * (0.4f + k), ColA(p->col, k));
             } break;
             case PK_SHARD: {
                 Vector2 h = VAng(p->rot, p->size * 0.5f);
-                DrawLineEx(Vector2Subtract(p->pos, h), Vector2Add(p->pos, h), 2.5f, ColA(p->col, k));
+                QLine(Vector2Subtract(p->pos, h), Vector2Add(p->pos, h), 2.5f, ColA(p->col, k));
             } break;
         }
     }
@@ -390,16 +429,16 @@ static void FxDraw(void) {
         int segs = 40; Vector2 prev = Vector2Add(r->pos, V2(r->r, 0));
         for (int s = 1; s <= segs; s++) {
             Vector2 q = Vector2Add(r->pos, VAng(s * 2 * PI / segs, r->r));
-            DrawLineEx(prev, q, r->width * k + 1, ColA(r->col, k));
+            QLine(prev, q, r->width * k + 1, ColA(r->col, k));
             prev = q;
         }
     }
     for (int i = 0; i < MAX_BEAMS; i++) if (beams[i].active) {
         Beam *b = &beams[i]; float k = b->life / b->maxLife;
         for (int s = 0; s < b->n - 1; s++) {
-            DrawLineEx(b->pts[s], b->pts[s + 1], b->width * 3 * k, ColA(b->col, 0.35f * k));
-            DrawLineEx(b->pts[s], b->pts[s + 1], b->width * k, ColA(b->col, k));
-            DrawLineEx(b->pts[s], b->pts[s + 1], b->width * 0.35f * k + 1, ColA(WHITE, k));
+            QLine(b->pts[s], b->pts[s + 1], b->width * 3 * k, ColA(b->col, 0.35f * k));
+            QLine(b->pts[s], b->pts[s + 1], b->width * k, ColA(b->col, k));
+            QLine(b->pts[s], b->pts[s + 1], b->width * 0.35f * k + 1, ColA(WHITE, k));
         }
     }
 }

@@ -1,11 +1,20 @@
 // NEON CLASH - world and HUD drawing
 
-static const Vector2 SHIP_PTS[4] = { { 26, 0 }, { -16, -17 }, { -8, 0 }, { -16, 17 } };
+
+static Rectangle WallDrawRect(const Wall *wl) {
+    float k = wl->rise; k = k * k * (3 - 2 * k);
+    Rectangle r = wl->r;
+    float w = r.width * (0.3f + 0.7f * k), h = r.height * k;
+    return (Rectangle){ r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h };
+}
 
 static void DrawWalls(void) {
-    for (int i = 0; i < W.nWalls; i++) DrawRectangleRec(W.walls[i].r, (Color){ 8, 9, 26, 240 });
+    for (int i = 0; i < W.nWalls; i++) {
+        if (W.walls[i].rise < 0.01f) continue;
+        DrawRectangleRec(WallDrawRect(&W.walls[i]), (Color){ 8, 9, 26, (unsigned char)(240 * fminf(1, W.walls[i].rise * 1.5f)) });
+    }
     // storm fill
-    if (W.mode == MODE_VS && W.stormInset > 0) {
+    if ((W.mode == MODE_VS || W.mode == MODE_COOP) && W.stormInset > 0) {
         float ix = W.stormInset, iy = W.stormInset * 0.55f;
         Color sc = ColA(C_RED, 0.16f + 0.05f * sinf(A.t * 8));
         DrawRectangleRec((Rectangle){ AL, AT, AR - AL, iy }, sc);
@@ -25,12 +34,27 @@ static void DrawWallEdges(void) {
     Color c = W.accent;
     DrawNeonRect((Rectangle){ AL - 4, AT - 4, AR - AL + 8, AB - AT + 8 }, c, 0.9f);
     for (int i = 0; i < W.nWalls; i++) {
-        Rectangle r = W.walls[i].r;
-        DrawNeonRect(r, c, 1.0f);
+        const Wall *wl = &W.walls[i];
+        if (wl->rise < 0.01f) continue;
+        Rectangle r = WallDrawRect(wl);
+        float hot = wl->rise < 1 ? (1 - wl->rise) * 1.5f : 0;
+        DrawNeonRect(r, ColLerp(c, WHITE, hot * 0.5f), fminf(1, wl->rise * 1.4f));
+        if (hot > 0) Glow(V2(r.x + r.width / 2, r.y + r.height / 2), fmaxf(r.width, r.height) * 1.6f, ColA(c, 0.3f * hot));
         Rectangle in = { r.x + 9, r.y + 9, r.width - 18, r.height - 18 };
-        if (in.width > 4 && in.height > 4) DrawRectangleLinesEx(in, 1.5f, ColA(c, 0.35f));
+        if (in.width > 4 && in.height > 4) DrawRectangleLinesEx(in, 1.5f, ColA(c, 0.35f * wl->rise));
+        if (wl->moveAmp > 0) {   // shifting walls get chevrons along their travel axis
+            Vector2 cc = V2(r.x + r.width / 2, r.y + r.height / 2);
+            float ph = fmodf(A.t * 2, 1);
+            for (int s = -1; s <= 1; s += 2) {
+                Vector2 dir = wl->moveAxis == 0 ? V2((float)s, 0) : V2(0, (float)s);
+                Vector2 tip = Vector2Add(cc, Vector2Scale(dir, (wl->moveAxis == 0 ? r.width : r.height) / 2 + 18 + ph * 10));
+                Vector2 side = Vector2Scale(VPerp(dir), 9);
+                QLine(Vector2Add(Vector2Subtract(tip, Vector2Scale(dir, 9)), side), tip, 3, ColA(c, 0.7f));
+                QLine(Vector2Subtract(Vector2Subtract(tip, Vector2Scale(dir, 9)), side), tip, 3, ColA(c, 0.7f));
+            }
+        }
     }
-    if (W.mode == MODE_VS && W.stormInset > 0) {
+    if ((W.mode == MODE_VS || W.mode == MODE_COOP) && W.stormInset > 0) {
         float ix = W.stormInset, iy = W.stormInset * 0.55f;
         Rectangle in = { AL + ix, AT + iy, (AR - AL) - 2 * ix, (AB - AT) - 2 * iy };
         DrawNeonRect(in, C_RED, 0.7f + 0.3f * sinf(A.t * 10));
@@ -47,10 +71,10 @@ static void DrawWell(void) {
         NeonCircle(c, r, ARENA_COL[3], 0.5f * (1 - (r - 50) / 180), 36);
     }
     NeonCircle(c, 50, WHITE, 1, 40);
-    DrawCircleV(c, 44, (Color){ 0, 0, 0, 255 });
+    QDiscV(c, 44, (Color){ 0, 0, 0, 255 });
     for (int i = 0; i < 8; i++) {
         float a = p * 2 + i * PI / 4;
-        DrawLineEx(Vector2Add(c, VAng(a, 58)), Vector2Add(c, VAng(a + 0.3f, 72)), 3, ColA(ARENA_COL[3], 0.8f));
+        QLine(Vector2Add(c, VAng(a, 58)), Vector2Add(c, VAng(a + 0.3f, 72)), 3, ColA(ARENA_COL[3], 0.8f));
     }
 }
 
@@ -108,7 +132,7 @@ static void DrawEnemy(Enemy *e) {
             for (int k = 0; k < 4; k += 2) {
                 Vector2 a = { cr[k].x * cs - cr[k].y * sn, cr[k].x * sn + cr[k].y * cs };
                 Vector2 b = { cr[k + 1].x * cs - cr[k + 1].y * sn, cr[k + 1].x * sn + cr[k + 1].y * cs };
-                DrawLineEx(Vector2Add(e->pos, Vector2Scale(a, r * 0.8f)), Vector2Add(e->pos, Vector2Scale(b, r * 0.8f)), 2.5f, c);
+                QLine(Vector2Add(e->pos, Vector2Scale(a, r * 0.8f)), Vector2Add(e->pos, Vector2Scale(b, r * 0.8f)), 2.5f, c);
             }
         } break;
         case E_SPLITTER: case E_MINI: {
@@ -133,11 +157,11 @@ static void DrawEnemy(Enemy *e) {
                 NeonCircle(e->pos, rr, c, 0.6f * (1 - (rr / (r * grow) - 1.3f) / 2.2f), 32);
             }
             NeonCircle(e->pos, r * grow, ColLerp(c, WHITE, 0.4f), danger, 36);
-            DrawCircleV(e->pos, r * grow * 0.85f, (Color){ 0, 0, 0, 255 });
+            QDiscV(e->pos, r * grow * 0.85f, (Color){ 0, 0, 0, 255 });
             float hpk = e->hp / e->maxHp;
             for (int k = 0; k < 24; k++) if (k < hpk * 24) {
                 float a = e->angle + k * 2 * PI / 24;
-                DrawLineEx(Vector2Add(e->pos, VAng(a, r * grow + 8)), Vector2Add(e->pos, VAng(a + 0.15f, r * grow + 8)), 3, c);
+                QLine(Vector2Add(e->pos, VAng(a, r * grow + 8)), Vector2Add(e->pos, VAng(a + 0.15f, r * grow + 8)), 3, c);
             }
         } break;
     }
@@ -162,8 +186,8 @@ static void DrawBullets(void) {
         }
         Vector2 tail = Vector2Subtract(b->pos, Vector2Scale(b->vel, 0.022f));
         Glow(b->pos, 54, ColA(b->col, 0.55f));
-        DrawLineEx(tail, b->pos, b->radius * 1.6f, ColA(b->col, 0.85f));
-        DrawLineEx(Vector2Lerp(tail, b->pos, 0.4f), b->pos, b->radius * 0.6f, WHITE);
+        QLine(tail, b->pos, b->radius * 1.6f, ColA(b->col, 0.85f));
+        QLine(Vector2Lerp(tail, b->pos, 0.4f), b->pos, b->radius * 0.6f, WHITE);
     }
 }
 
@@ -175,7 +199,7 @@ static void DrawPlayer(Player *p) {
     for (int i = 0; i < TRAIL_LEN - 1; i++) {
         int a = (p->trailHead - i + TRAIL_LEN) % TRAIL_LEN, b = (p->trailHead - i - 1 + TRAIL_LEN) % TRAIL_LEN;
         float k = 1 - (float)i / TRAIL_LEN;
-        DrawLineEx(p->trail[a], p->trail[b], 10 * k + 1, ColA(p->col, 0.45f * k * blink));
+        QLine(p->trail[a], p->trail[b], 10 * k + 1, ColA(p->col, 0.45f * k * blink));
     }
     float scale = 1.25f + p->spawnT * 2.5f;
     Glow(p->pos, 150, ColA(p->col, 0.45f * blink));
@@ -185,7 +209,7 @@ static void DrawPlayer(Player *p) {
     Glow(Vector2Add(p->pos, VAng(p->angle, 2)), 26, ColA(WHITE, 0.8f * blink));
     // aim reticle
     Vector2 r0 = Vector2Add(p->pos, Vector2Scale(p->aimDir, 46)), r1 = Vector2Add(p->pos, Vector2Scale(p->aimDir, 64));
-    DrawLineEx(r0, r1, 3, ColA(p->col, 0.5f * blink));
+    QLine(r0, r1, 3, ColA(p->col, 0.5f * blink));
     // weapon timer ring
     if (p->weapon != W_BLASTER) {
         float k = Clamp(p->weaponT / 12.0f, 0, 1);
@@ -193,7 +217,7 @@ static void DrawPlayer(Player *p) {
         Color wc = PU_COL[p->weapon == W_SPREAD ? PU_SPREAD : p->weapon == W_RAPID ? PU_RAPID : p->weapon == W_RAIL ? PU_RAIL : PU_HOMING];
         for (int s = 0; s < segs; s++) {
             float a = -PI / 2 + s * 2 * PI / 32;
-            DrawLineEx(Vector2Add(p->pos, VAng(a, 40)), Vector2Add(p->pos, VAng(a + 2 * PI / 32 * 0.7f, 40)), 3, ColA(wc, 0.8f));
+            QLine(Vector2Add(p->pos, VAng(a, 40)), Vector2Add(p->pos, VAng(a + 2 * PI / 32 * 0.7f, 40)), 3, ColA(wc, 0.8f));
         }
     }
     if (p->shieldT > 0) {
@@ -232,10 +256,15 @@ static void WorldDraw(void) {
     for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active) DrawEnemy(&W.en[i]);
     DrawBullets();
     FxDraw();
+    DrawTether();
+    DrawDowned(&W.pl[0]);
+    DrawDowned(&W.pl[1]);
     DrawPlayer(&W.pl[0]);
     DrawPlayer(&W.pl[1]);
     EndBlendMode();
     DrawPowerUpLetters();
+    DrawDownedText(&W.pl[0]);
+    DrawDownedText(&W.pl[1]);
     FxDrawTexts();
 }
 
@@ -278,7 +307,7 @@ static void DrawHudVersus(void) {
         for (int r = 0; r < W.firstTo; r++) {
             float px = right ? nx - r * 30 : nx + r * 30;
             Vector2 dm[4] = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } };
-            if (r < p->roundWins) { PolyLine(dm, 4, V2(px, 32), 0, 11, 3, p->col, true); DrawCircleV(V2(px, 32), 6, p->col); }
+            if (r < p->roundWins) { PolyLine(dm, 4, V2(px, 32), 0, 11, 3, p->col, true); QDiscV(V2(px, 32), 6, p->col); }
             else PolyLine(dm, 4, V2(px, 32), 0, 11, 2, ColA(C_DIM, 0.5f), true);
         }
         HpBar(right ? VW - 60 - 620 : 60, 56, 620, 22, p, right);
@@ -293,13 +322,14 @@ static void DrawHudVersus(void) {
     else { snprintf(buf, sizeof(buf), "%d:%02d", secs / 60, secs % 60); TxtC(fUI, buf, VW / 2, 78, 40, WHITE); }
 }
 
+
 static long BestScore(void) { return HS[0].score; }
 
 static void DrawHudCoop(void) {
     char buf[64];
     snprintf(buf, sizeof(buf), "%ld", W.score);
     TxtC(fBig, buf, VW / 2, 46, 76, WHITE);
-    snprintf(buf, sizeof(buf), "WAVE %d", W.wave);
+    snprintf(buf, sizeof(buf), "WAVE %d      HI %ld", W.wave, (long)fmax(BestScore(), W.score));
     TxtC(fUI, buf, VW / 2, 96, 30, C_DIM);
     // multiplier
     snprintf(buf, sizeof(buf), "x%d", W.mult);
@@ -311,19 +341,28 @@ static void DrawHudCoop(void) {
     // ships
     Txt(fUI, "SHIPS", 330, 40, 28, C_DIM, 0);
     for (int i = 0; i < W.lives && i < 10; i++) PolyLine(SHIP_PTS, 4, V2(345 + i * 38, 80), -PI / 2, 0.8f, 2.5f, C_GREEN, true);
-    // weapons
+    // players: health pips + weapon / state
     for (int kk = 0; kk < 2; kk++) {
         Player *p = &W.pl[kk];
         if (!p->active) continue;
         float y = kk == 0 ? 40 : 84;
         snprintf(buf, sizeof(buf), "%s%s", PlayerName(kk), p->cpu ? " CPU" : "");
-        Txt(fUI, buf, VW - 470, y, 30, p->col, 0);
-        if (!p->alive && p->respawnT > 0) Txt(fUI, "RESPAWNING", VW - 60, y, 30, C_DIM, 2);
+        Txt(fUI, buf, VW - 640, y, 30, p->col, 0);
+        float px = VW - 640 + TxtW(fUI, buf, 30) + 22;
+        for (int h = 0; h < (int)p->maxHp; h++) {
+            Rectangle pip = { px + h * 26, y - 9, 20, 18 };
+            bool full = h < (int)ceilf(p->hp) && (p->alive);
+            Color pc = full ? (p->hp <= 1 ? ColLerp(p->col, C_RED, 0.5f + 0.5f * sinf(A.t * 12)) : p->col) : (Color){ 40, 40, 60, 255 };
+            DrawRectangleRec(pip, pc);
+            if (full && h == (int)p->hp && p->healT > 0) DrawRectangleRec((Rectangle){ pip.x, pip.y, pip.width * p->healT / 2.5f, pip.height }, C_GREEN);
+            else if (!full && h == (int)p->hp && p->healT > 0 && p->alive) DrawRectangleRec((Rectangle){ pip.x, pip.y, pip.width * p->healT / 2.5f, pip.height }, ColA(C_GREEN, 0.8f));
+        }
+        if (p->downed) Txt(fUI, TextFormat("DOWN  %.0f", ceilf(p->downT)), VW - 60, y, 30, ColA(C_RED, 0.6f + 0.4f * sinf(A.t * 10)), 2);
+        else if (!p->alive && p->respawnT > 0) Txt(fUI, "LAUNCHING", VW - 60, y, 30, C_DIM, 2);
         else if (!p->alive) Txt(fUI, "OUT", VW - 60, y, 30, C_RED, 2);
         else WeaponTag(VW - 60, y, p, true);
     }
-    snprintf(buf, sizeof(buf), "HI %ld", (long)fmax(BestScore(), W.score));
-    Txt(fUI, buf, VW / 2 + 260, 40, 28, C_DIM, 0);
+
 }
 
 static void BigCenter(const char *s, float y, float size, Color c, float scale, float alpha) {
@@ -358,15 +397,19 @@ static void DrawPhaseOverlay(void) {
         if (W.phase == PH_WAVEINTRO) {
             float a = W.phaseT < 0.3f ? W.phaseT / 0.3f : (W.phaseT > 1.4f ? (1.8f - W.phaseT) / 0.4f : 1);
             snprintf(buf, sizeof(buf), "WAVE %d", W.wave);
-            BigCenter(buf, ACY - 40, 140, WHITE, 1, a);
+            BigCenter(buf, ACY - 70, 140, WHITE, 1, a);
+            TxtC(fUI, CoopMapName(W.map), VW / 2, ACY + 30, 52, ColA(W.accentTarget, a));
             const char *sub = NULL;
+            bool two = W.pl[1].active;
             if (W.wave % 5 == 0) sub = "SWARM INCOMING";
             else if (W.wave == 2) sub = "NEW: DODGERS - THEY SIDESTEP YOUR SHOTS";
             else if (W.wave == 3) sub = "NEW: SPLITTERS - BREAK INTO THREE";
             else if (W.wave == 4) sub = "NEW: GUNNERS - THEY SHOOT BACK";
             else if (W.wave == 6) sub = "NEW: SINGULARITIES - KILL THEM BEFORE THEY OVERLOAD";
-            else if (W.wave == 1) sub = "SURVIVE TOGETHER";
-            if (sub) TxtC(fUI, sub, VW / 2, ACY + 60, 44, ColA(C_GOLD, a));
+            else if (W.map == CM_SHIFTING) sub = "THE WALLS ARE MOVING";
+            else if (W.map == CM_ZONE) sub = "THE ZONE CLOSES IN - KILL FAST";
+            else if (W.wave == 1) sub = two ? "STAY CLOSE - YOUR TETHER HEALS YOU BOTH" : "GRAB GREEN REPAIRS TO HEAL";
+            if (sub) TxtC(fUI, sub, VW / 2, ACY + 100, 42, ColA(C_GOLD, a));
         } else if (W.phase == PH_WAVECLEAR) {
             float a = Clamp(W.phaseT * 3, 0, 1);
             BigCenter("WAVE CLEAR", ACY - 40, 110, C_GREEN, 1, a);

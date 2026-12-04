@@ -5,7 +5,8 @@
 
 enum { SFX_SHOOT, SFX_SHOOT2, SFX_SPREAD, SFX_RAPID, SFX_RAIL, SFX_MISSILE, SFX_HIT, SFX_BOUNCE,
        SFX_EXPLODE, SFX_BIGBOOM, SFX_DASH, SFX_POWERUP, SFX_BEEP, SFX_GO, SFX_MOVE, SFX_SELECT,
-       SFX_BACK, SFX_SPAWN, SFX_SHIELD, SFX_WAVE, SFX_ENEMYSHOT, SFX_LIFE, SFX_NOVA, SFX_STORM, SFX_COUNT };
+       SFX_BACK, SFX_SPAWN, SFX_SHIELD, SFX_WAVE, SFX_ENEMYSHOT, SFX_LIFE, SFX_NOVA, SFX_STORM,
+       SFX_PUCK, SFX_GOAL, SFX_BRICK, SFX_PADDLE, SFX_HEAL, SFX_REVIVE, SFX_RUMBLE, SFX_ZAP, SFX_FANFARE, SFX_LOSE, SFX_LASER, SFX_STEEL, SFX_DOWN, SFX_COUNT };
 
 #define SFX_VOICES 6
 static Sound sfx[SFX_COUNT][SFX_VOICES];
@@ -15,7 +16,7 @@ static bool recAudio = false;
 static float *sfxRaw[SFX_COUNT]; static int sfxLen[SFX_COUNT];
 typedef struct { int frame; int id; float vol, pitch; } SfxEvent;
 static SfxEvent *recEv; static int recEvN, recEvCap;
-static float *recIntensity; static int recFrame;
+static float *recIntensity; static int recFrame; static int *recTrack;
 
 static unsigned int nseed = 22222;
 static inline float Noise(void) { nseed = nseed * 1664525u + 1013904223u; return ((nseed >> 9) / 4194304.0f) - 1.0f; }
@@ -55,6 +56,13 @@ static void GenSfx(int id) {
         case SFX_SHIELD: dur = 0.6f; break;   case SFX_WAVE: dur = 1.3f; break;
         case SFX_ENEMYSHOT: dur = 0.16f; break; case SFX_LIFE: dur = 0.9f; break;
         case SFX_NOVA: dur = 2.6f; break;     case SFX_STORM: dur = 1.2f; break;
+        case SFX_PUCK: dur = 0.12f; break;    case SFX_GOAL: dur = 1.6f; break;
+        case SFX_BRICK: dur = 0.14f; break;   case SFX_PADDLE: dur = 0.12f; break;
+        case SFX_HEAL: dur = 0.5f; break;     case SFX_REVIVE: dur = 1.0f; break;
+        case SFX_RUMBLE: dur = 1.0f; break;   case SFX_ZAP: dur = 0.09f; break;
+        case SFX_FANFARE: dur = 2.4f; break;  case SFX_LOSE: dur = 2.0f; break;
+        case SFX_LASER: dur = 0.12f; break;   case SFX_STEEL: dur = 0.12f; break;
+        case SFX_DOWN: dur = 1.2f; break;
     }
     int n = (int)(dur * SR);
     float *b = (float *)MemAlloc(n * sizeof(float));
@@ -147,6 +155,63 @@ static void GenSfx(int id) {
                     f = 60 * expf(-tt * 2) + 22; ph += f / SR;
                     x = tanhf((lp * 2.5f + sinf(ph * 2 * PI) * 1.2f) * 1.5f) * expf(-tt * 1.8f);
                 } break;
+            case SFX_PUCK:  // hard plastic thock
+                f = 900 * expf(-t * 40) + 320; ph += f / SR;
+                x = (sinf(ph * 2 * PI) * 0.8f + Noise() * expf(-t * 120) * 0.6f) * expf(-t * 35); break;
+            case SFX_GOAL: { // horn chord + crowd-ish noise swell
+                float env = (t < 0.05f ? t / 0.05f : 1) * expf(-t * 1.6f);
+                ph += 220.0f / SR; ph2 += 277.2f / SR;
+                lp += LpA(1500) * (Noise() - lp);
+                x = tanhf((Saw(ph) + Saw(ph2) + Saw(ph * 1.4983f)) * 0.9f) * env * 0.6f + lp * env * 0.5f; } break;
+            case SFX_BRICK:
+                f = 1400 * expf(-t * 18) + 500; ph += f / SR;
+                x = (Sq(ph) * 0.35f + Tri(ph * 2) * 0.4f + Noise() * expf(-t * 60) * 0.3f) * expf(-t * 26); break;
+            case SFX_PADDLE:
+                ph += 420.0f / SR; ph2 += 840.0f / SR;
+                x = (sinf(ph * 2 * PI) * 0.7f + Tri(ph2) * 0.3f) * expf(-t * 30); break;
+            case SFX_HEAL: {
+                float notes[3] = { 76, 81, 88 };
+                int k = (int)(t / 0.1f); if (k > 2) k = 2;
+                ph += MidiHz(notes[k]) / SR;
+                x = (sinf(ph * 2 * PI) * 0.6f + Tri(ph * 2) * 0.2f) * expf(-(t - k * 0.1f) * 9) * 0.5f; } break;
+            case SFX_REVIVE: {
+                float notes[6] = { 69, 72, 76, 81, 84, 88 };
+                int k = (int)(t / 0.07f); if (k > 5) k = 5;
+                ph += MidiHz(notes[k]) / SR;
+                x = (Sq(ph) * 0.25f + sinf(ph * 2 * PI) * 0.4f) * expf(-(t - k * 0.07f) * 5) * 0.5f; } break;
+            case SFX_RUMBLE:
+                lp += LpA(160) * (Noise() - lp);
+                ph += (40 + 20 * t) / SR;
+                x = (lp * 4 + sinf(ph * 2 * PI) * 0.5f) * sinf(PI * t / dur) * 0.7f; break;
+            case SFX_ZAP:
+                f = 2500 + 1500 * sinf(t * 400); ph += f / SR;
+                x = (Sq(ph) * 0.3f + Noise() * 0.3f) * expf(-t * 40); break;
+            case SFX_FANFARE: {
+                float notes[7] = { 60, 64, 67, 72, 67, 72, 76 };
+                float times[7] = { 0, 0.12f, 0.24f, 0.36f, 0.6f, 0.72f, 0.9f };
+                for (int k = 0; k < 7; k++) {
+                    if (t < times[k]) continue;
+                    float tt = t - times[k];
+                    float pp = tt * MidiHz(notes[k]);
+                    float len = k == 6 ? 1.2f : 0.2f;
+                    x += (Saw(pp) * 0.25f + Sq(pp) * 0.15f) * expf(-tt * (k == 6 ? 2.5f : 12)) * (tt < len ? 1 : 0.3f);
+                }
+                lp += LpA(3500) * (x - lp); x = lp * 0.9f; } break;
+            case SFX_LOSE: {
+                float notes[4] = { 67, 63, 60, 55 };
+                int k = (int)(t / 0.35f); if (k > 3) k = 3;
+                ph += MidiHz(notes[k]) * (1 - 0.02f * t) / SR;
+                x = (Saw(ph) * 0.3f + Sq(ph * 0.5f) * 0.2f) * expf(-(t - k * 0.35f) * (k == 3 ? 1.5f : 4)) * 0.5f;
+                lp += LpA(1800) * (x - lp); x = lp; } break;
+            case SFX_LASER:
+                f = 2600 * expf(-t * 22) + 400; ph += f / SR;
+                x = Sq(ph) * expf(-t * 30) * 0.35f; break;
+            case SFX_STEEL:
+                ph += 1800.0f / SR; ph2 += 2730.0f / SR;
+                x = (sinf(ph * 2 * PI) + sinf(ph2 * 2 * PI) * 0.7f) * expf(-t * 35) * 0.3f; break;
+            case SFX_DOWN:
+                f = 600 * expf(-t * 2) + 60; ph += f / SR;
+                x = (Saw(ph) * 0.4f + Sq(ph * 0.5f) * 0.2f) * expf(-t * 2.5f) * 0.5f; break;
             case SFX_STORM:
                 f = 110 + 40 * sinf(t * 30); ph += f / SR; ph2 += (f * 1.5f) / SR;
                 x = tanhf((Saw(ph) + Saw(ph2)) * 1.5f) * sinf(PI * t / dur) * 0.5f; break;
@@ -175,32 +240,76 @@ static void PlaySfx(int id, float vol, float pitch) {
 }
 
 //------------------------------------------------------------------ music sequencer
+// Each track is a small song definition played by the same live synth: tempo, chords, bass and
+// arp patterns and drum masks. Intensity (0 menu, 1 play, 2 intense) brings layers in and out.
+typedef struct {
+    const char *name;
+    float bpm;
+    int chords[4][3];
+    int roots[4];
+    unsigned short kick, snare, hat, ohat;     // 16-step masks, bit n = step n
+    signed char bass[16];                       // semitones above the bar root, -1 rest
+    signed char arp[16];                        // chord tone 0..2, 3 = root up an octave, -1 rest
+    float arpPw, arpLevel, padLevel, bassLevel, leadLevel, cutoff;
+    bool drumsAlways;                           // kick/hats play even at menu intensity
+} Song;
+
+#define NUM_TRACKS 8
+static const Song SONGS[NUM_TRACKS] = {
+    { "NEON DRIVE", 122, { { 57, 60, 64 }, { 53, 57, 60 }, { 55, 60, 64 }, { 55, 59, 62 } }, { 45, 41, 48, 43 },
+      0x1111, 0x1010, 0x4444, 0xAAAA,
+      { 0, -1, 0, -1, 0, -1, 12, -1, 0, -1, 0, -1, 0, -1, 12, -1 },
+      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 1, 3 }, 0.30f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false },
+    { "MIDNIGHT GRID", 92, { { 57, 62, 65 }, { 58, 62, 65 }, { 57, 60, 65 }, { 55, 60, 64 } }, { 38, 46, 41, 48 },
+      0x0401, 0x0100, 0x5555, 0x0000,
+      { 0, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, 7, -1, -1, -1 },
+      { 0, -1, 1, -1, 2, -1, 3, -1, 2, -1, 1, -1, 0, -1, 2, -1 }, 0.50f, 0.8f, 1.6f, 0.8f, 0.7f, 0.7f, true },
+    { "OVERCLOCK", 140, { { 55, 59, 64 }, { 55, 60, 64 }, { 55, 59, 62 }, { 54, 57, 62 } }, { 40, 36, 43, 38 },
+      0x1111, 0x1010, 0xFFFF, 0x4444,
+      { 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12 },
+      { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 3, 2, 1, 0 }, 0.25f, 0.9f, 0.8f, 1.1f, 1.0f, 1.2f, false },
+    { "SINGULARITY", 108, { { 55, 60, 63 }, { 56, 60, 63 }, { 56, 60, 65 }, { 55, 59, 62 } }, { 36, 44, 41, 43 },
+      0x0909, 0x1010, 0xC444, 0x2222,
+      { 0, -1, -1, 0, -1, -1, 0, -1, 0, -1, -1, 0, -1, -1, 7, -1 },
+      { 0, -1, 2, -1, 1, -1, 3, -1, 0, -1, 2, -1, 1, -1, 3, 2 }, 0.15f, 1.0f, 1.3f, 1.2f, 0.9f, 0.8f, false },
+    { "BLACK ICE", 128, { { 54, 57, 61 }, { 54, 57, 62 }, { 57, 61, 64 }, { 56, 59, 64 } }, { 42, 38, 45, 40 },
+      0x1111, 0x1010, 0x4444, 0xAAAA,
+      { 0, -1, 0, 12, 0, -1, 0, 12, 0, -1, 0, 12, 0, -1, 7, 12 },
+      { 0, 2, 1, 3, 0, 2, 1, 3, 0, 2, 1, 3, 2, 1, 0, 2 }, 0.35f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false },
+    { "PULSE RUNNER", 132, { { 55, 58, 62 }, { 55, 58, 63 }, { 53, 58, 62 }, { 53, 57, 60 } }, { 43, 39, 46, 41 },
+      0x1111, 0x1010, 0x4444, 0xAAAA,
+      { 0, -1, 12, -1, 0, -1, 12, -1, 0, -1, 12, -1, 0, -1, 12, 7 },
+      { 0, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2, 3, 2, 1, 2 }, 0.30f, 1.0f, 0.9f, 1.0f, 1.0f, 1.1f, false },
+    { "HYPERSWARM", 150, { { 57, 62, 65 }, { 58, 62, 65 }, { 55, 58, 62 }, { 57, 61, 64 } }, { 38, 46, 43, 45 },
+      0x5151, 0x1010, 0xFFFF, 0x4444,
+      { 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12 },
+      { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 3, 2, 3, 1 }, 0.20f, 1.0f, 0.8f, 1.2f, 1.1f, 1.3f, false },
+    { "AFTERGLOW", 116, { { 58, 62, 65 }, { 55, 58, 62 }, { 55, 58, 63 }, { 57, 60, 65 } }, { 46, 43, 39, 41 },
+      0x0481, 0x1010, 0x5555, 0x2020,
+      { 0, -1, -1, 0, -1, -1, 12, -1, -1, 0, -1, -1, 7, -1, 12, -1 },
+      { 0, 1, 2, 1, 3, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2 }, 0.40f, 1.0f, 1.2f, 1.0f, 0.9f, 0.9f, false },
+};
+
 static AudioStream musStream;
 static volatile float musTarget = 0.0f;     // 0 menu, 1 play, 2 intense
 static volatile float musVolume = 0.7f;
+static volatile int musReq = 1;             // requested track (-1 = silence)
+static volatile float musLevel[6];          // kick, snare, hat, bass, arp, lead envelopes for the jukebox visualiser
 
+#define DELAY_MAX 26000
 typedef struct {
     float intensity;
+    int cur; float fade;
     int step; double stepPos; int bar;
-    // bass
     float bFreq, bPh, bEnv, bLp1, bLp2, bFenv;
-    // arp
     float aFreq, aPh, aEnv;
-    // lead
     float lFreq, lTarget, lPh, lEnv, lVib;
-    // pad
     float pPh[6], pFreq[6], pLpL, pLpR, pLp2L, pLp2R;
-    // drums
     float kPh, kEnv, kT, sEnv, hEnv, hLp, hVol;
-    // delay
-    float *dl, *dr; int dLen, dPos;
-    // lead motif
+    float dl[DELAY_MAX], dr[DELAY_MAX]; int dLen, dPos;
     int motif[16];
 } Synth;
 static Synth syn;
-
-static const int CHORDS[4][3] = { { 57, 60, 64 }, { 53, 57, 60 }, { 55, 60, 64 }, { 55, 59, 62 } }; // Am F C G
-static const int ROOTS[4] = { 45, 41, 48, 43 };
 
 static void MakeMotif(void) {
     for (int i = 0; i < 16; i++) syn.motif[i] = -1;
@@ -208,38 +317,43 @@ static void MakeMotif(void) {
     for (int i = 0; i < 8; i++) if (frand() < 0.72f) syn.motif[slots[i]] = rand() % 5;
 }
 
+static void SynthLoadSong(int idx) {
+    if (idx < 0 || idx >= NUM_TRACKS) idx = 0;
+    syn.cur = idx;
+    const Song *s = &SONGS[idx];
+    syn.step = 0; syn.stepPos = 0; syn.bar = 0;
+    syn.dLen = (int)(SR * 60.0 / s->bpm / 4.0 * 3); if (syn.dLen > DELAY_MAX) syn.dLen = DELAY_MAX;
+    memset(syn.dl, 0, sizeof(syn.dl)); memset(syn.dr, 0, sizeof(syn.dr)); syn.dPos = 0;
+    for (int v = 0; v < 6; v++) syn.pFreq[v] = MidiHz((float)s->chords[0][v / 2]) * ((v & 1) ? 1.003f : 0.997f);
+    syn.bEnv = syn.aEnv = syn.lEnv = syn.kEnv = syn.sEnv = syn.hEnv = 0;
+    MakeMotif();
+}
+
 static void SynthStep(void) {
+    const Song *s = &SONGS[syn.cur];
     int st = syn.step, ch = syn.bar & 3;
     float I = syn.intensity;
+    bool drums = I > 0.5f || s->drumsAlways;
     if (st == 0 && ch == 0 && (syn.bar % 8) == 0) MakeMotif();
-    // bass: pulsing 8ths with octave jumps
-    if ((st & 1) == 0) {
-        int n = ROOTS[ch] + ((st % 8 == 6) ? 12 : 0);
-        syn.bFreq = MidiHz((float)n); syn.bEnv = 1.0f; syn.bFenv = 1.0f;
-    }
-    // arp 16ths
-    {
-        static const int pat[16] = { 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 2, 1, 3 };
-        int k = pat[st];
-        int n = (k == 3 ? CHORDS[ch][0] + 12 : CHORDS[ch][k]) + 12;
+    if (s->bass[st] >= 0) { syn.bFreq = MidiHz((float)(s->roots[ch] + s->bass[st])); syn.bEnv = 1.0f; syn.bFenv = 1.0f; }
+    if (s->arp[st] >= 0) {
+        int k = s->arp[st];
+        int n = (k == 3 ? s->chords[ch][0] + 12 : s->chords[ch][k]) + 12;
         syn.aFreq = MidiHz((float)n); syn.aEnv = 1.0f;
     }
-    // lead (only when intense)
     if (I > 1.4f && syn.motif[st] >= 0) {
         int deg = syn.motif[st];
-        int scale[5] = { CHORDS[ch][0], CHORDS[ch][1], CHORDS[ch][2], CHORDS[ch][0] + 12, CHORDS[ch][1] + 12 };
+        int scale[5] = { s->chords[ch][0], s->chords[ch][1], s->chords[ch][2], s->chords[ch][0] + 12, s->chords[ch][1] + 12 };
         syn.lTarget = MidiHz((float)scale[deg] + 12); if (syn.lEnv < 0.05f) syn.lFreq = syn.lTarget;
         syn.lEnv = 1.0f;
     }
-    // drums
-    if (I > 0.5f && (st % 4) == 0) { syn.kEnv = 1.0f; syn.kT = 0; }
-    if (I > 1.4f && (st == 4 || st == 12)) syn.sEnv = 1.0f;
-    if (I > 0.5f && (st % 4) == 2) { syn.hEnv = 1.0f; syn.hVol = 0.5f; }
-    else if (I > 1.4f && (st & 1)) { syn.hEnv = 1.0f; syn.hVol = 0.22f; }
-    // pad chord change on bar start
+    if (drums && (s->kick >> st & 1)) { syn.kEnv = s->drumsAlways && I < 0.5f ? 0.6f : 1.0f; syn.kT = 0; }
+    if ((I > 1.4f || (s->drumsAlways && I > 0.5f)) && (s->snare >> st & 1)) syn.sEnv = 1.0f;
+    if (drums && (s->hat >> st & 1)) { syn.hEnv = 1.0f; syn.hVol = s->drumsAlways && I < 0.5f ? 0.25f : 0.45f; }
+    else if (I > 1.4f && (s->ohat >> st & 1)) { syn.hEnv = 1.0f; syn.hVol = 0.22f; }
     if (st == 0) {
         for (int v = 0; v < 3; v++) {
-            float f = MidiHz((float)CHORDS[ch][v]);
+            float f = MidiHz((float)s->chords[ch][v]);
             syn.pFreq[v * 2] = f * 0.997f; syn.pFreq[v * 2 + 1] = f * 1.003f;
         }
     }
@@ -247,9 +361,19 @@ static void SynthStep(void) {
 
 static void MusicCallback(void *buffer, unsigned int frames) {
     short *out = (short *)buffer;
-    const double spStep = SR * 60.0 / 122.0 / 4.0;
+    const Song *s = &SONGS[syn.cur];
+    double spStep = SR * 60.0 / s->bpm / 4.0;
     float vol = musVolume;
+    int req = musReq;
     for (unsigned int i = 0; i < frames; i++) {
+        // crossfade: dip out, swap song, come back in
+        if (req != syn.cur || req < 0) {
+            syn.fade -= 1.0f / (SR * 0.7f);
+            if (syn.fade <= 0) {
+                syn.fade = 0;
+                if (req >= 0 && req != syn.cur) { SynthLoadSong(req); s = &SONGS[syn.cur]; spStep = SR * 60.0 / s->bpm / 4.0; }
+            }
+        } else if (syn.fade < 1) { syn.fade += 1.0f / (SR * 0.5f); if (syn.fade > 1) syn.fade = 1; }
         syn.intensity += (musTarget - syn.intensity) * 0.00002f;
         if (syn.stepPos <= 0) {
             SynthStep();
@@ -260,47 +384,40 @@ static void MusicCallback(void *buffer, unsigned int frames) {
         syn.stepPos -= 1.0;
         float I = syn.intensity;
 
-        // kick
         float kick = 0;
         if (syn.kEnv > 0.0005f) {
             float kf = 45 + 110 * expf(-syn.kT * 30); syn.kPh += kf / SR; syn.kT += 1.0f / SR;
             kick = sinf(syn.kPh * 2 * PI) * syn.kEnv; syn.kEnv *= 0.99975f;
         }
-        float duck = 1.0f - 0.55f * syn.kEnv * (I > 0.5f ? 1 : 0);
-        // snare
+        float duck = 1.0f - 0.55f * syn.kEnv * (I > 0.5f ? 1 : 0.3f);
         float snare = 0;
         if (syn.sEnv > 0.0005f) { snare = (Noise() * 0.7f + sinf(syn.kPh * 4.2f) * 0.2f) * syn.sEnv; syn.sEnv *= 0.99955f; }
-        // hats
         float hat = 0;
         if (syn.hEnv > 0.0005f) { float nz = Noise(); syn.hLp += 0.5f * (nz - syn.hLp); hat = (nz - syn.hLp) * syn.hEnv * syn.hVol; syn.hEnv *= 0.9985f; }
-        // bass: detuned saw pair through 2-pole lowpass with envelope
         syn.bPh += syn.bFreq / SR;
         float bx = Saw(syn.bPh) * 0.7f + Sq(syn.bPh * 0.5f) * 0.3f;
-        float cut = 180 + (400 + 900 * Clamp(I, 0, 2) * 0.5f) * syn.bFenv;
+        float cut = (180 + (400 + 900 * Clamp(I, 0, 2) * 0.5f) * syn.bFenv) * s->cutoff;
         float a = LpA(cut); syn.bLp1 += a * (bx - syn.bLp1); syn.bLp2 += a * (syn.bLp1 - syn.bLp2);
-        float bass = syn.bLp2 * syn.bEnv * 0.55f;
+        float bass = syn.bLp2 * syn.bEnv * 0.55f * s->bassLevel;
         syn.bEnv *= 0.99988f; syn.bFenv *= 0.9994f;
-        // arp: pulse wave
         syn.aPh += syn.aFreq / SR;
-        float arp = (fmodf(syn.aPh, 1.0f) < 0.3f ? 1.0f : -1.0f) * syn.aEnv * (0.10f + 0.05f * Clamp(I, 0, 1));
+        float arp = (fmodf(syn.aPh, 1.0f) < s->arpPw ? 1.0f : -1.0f) * syn.aEnv * (0.10f + 0.05f * Clamp(I, 0, 1)) * s->arpLevel;
         syn.aEnv *= 0.99965f;
-        // lead with glide + vibrato
         float lead = 0;
         if (syn.lEnv > 0.001f) {
             syn.lFreq += (syn.lTarget - syn.lFreq) * 0.003f; syn.lVib += 5.5f / SR;
             syn.lPh += syn.lFreq * (1.0f + 0.006f * sinf(syn.lVib * 2 * PI)) / SR;
-            lead = (Saw(syn.lPh) * 0.5f + Sq(syn.lPh) * 0.3f) * syn.lEnv * 0.13f * Clamp(I - 1.4f, 0, 0.6f) / 0.6f;
+            lead = (Saw(syn.lPh) * 0.5f + Sq(syn.lPh) * 0.3f) * syn.lEnv * 0.13f * Clamp(I - 1.4f, 0, 0.6f) / 0.6f * s->leadLevel;
             syn.lEnv *= 0.99992f;
         }
-        // pad: 6 saws, stereo split, lowpassed
         float pl = 0, pr = 0;
-        for (int v = 0; v < 6; v++) { syn.pPh[v] += syn.pFreq[v] / SR; float s = Saw(syn.pPh[v]); if (v & 1) pr += s; else pl += s; }
-        float pa = LpA(700 + 700 * Clamp(I, 0, 2));
+        for (int v = 0; v < 6; v++) { syn.pPh[v] += syn.pFreq[v] / SR; if (syn.pPh[v] > 1000) syn.pPh[v] -= 1000; float sw = Saw(syn.pPh[v]); if (v & 1) pr += sw; else pl += sw; }
+        float pa = LpA((700 + 700 * Clamp(I, 0, 2)) * s->cutoff);
         syn.pLpL += pa * (pl - syn.pLpL); syn.pLpR += pa * (pr - syn.pLpR);
         syn.pLp2L += pa * (syn.pLpL - syn.pLp2L); syn.pLp2R += pa * (syn.pLpR - syn.pLp2R);
-        float padL = syn.pLp2L * 0.06f, padR = syn.pLp2R * 0.06f;
+        float padL = syn.pLp2L * 0.06f * s->padLevel, padR = syn.pLp2R * 0.06f * s->padLevel;
+        if (syn.bPh > 1000) syn.bPh -= 1000; if (syn.aPh > 1000) syn.aPh -= 1000; if (syn.lPh > 1000) syn.lPh -= 1000; if (syn.kPh > 1000) syn.kPh -= 1000;
 
-        // ping-pong delay on arp + lead
         float send = arp + lead;
         float dL = syn.dl[syn.dPos], dR = syn.dr[syn.dPos];
         syn.dl[syn.dPos] = send + dR * 0.42f;
@@ -309,18 +426,18 @@ static void MusicCallback(void *buffer, unsigned int frames) {
 
         float L = kick * 0.75f + snare * 0.32f + hat * 0.35f + (bass + padL) * duck + arp * 0.8f + lead + dL * 0.45f;
         float R = kick * 0.75f + snare * 0.32f + hat * 0.35f + (bass + padR) * duck + arp * 0.6f + lead + dR * 0.45f;
-        L = tanhf(L * 0.9f) * vol; R = tanhf(R * 0.9f) * vol;
+        float g = vol * syn.fade;
+        L = tanhf(L * 0.9f) * g; R = tanhf(R * 0.9f) * g;
         out[i * 2] = (short)(L * 30000); out[i * 2 + 1] = (short)(R * 30000);
     }
+    musLevel[0] = syn.kEnv; musLevel[1] = syn.sEnv; musLevel[2] = syn.hEnv * syn.hVol * 2;
+    musLevel[3] = syn.bEnv; musLevel[4] = syn.aEnv; musLevel[5] = syn.lEnv * Clamp(syn.intensity - 1.4f, 0, 0.6f) / 0.6f;
 }
 
 static void SynthInit(void) {
     memset(&syn, 0, sizeof(syn));
-    syn.dLen = (int)(SR * 60.0 / 122.0 / 4.0 * 3);
-    syn.dl = (float *)MemAlloc(syn.dLen * sizeof(float));
-    syn.dr = (float *)MemAlloc(syn.dLen * sizeof(float));
-    for (int v = 0; v < 6; v++) syn.pFreq[v] = MidiHz((float)CHORDS[0][v / 2]) * ((v & 1) ? 1.003f : 0.997f);
-    MakeMotif();
+    SynthLoadSong(1);
+    syn.fade = 0;
 }
 
 // Recording mode: no audio device, everything is mixed offline into a WAV at the end
@@ -329,9 +446,10 @@ static void AudioInitRecord(int maxFrames) {
     for (int i = 0; i < SFX_COUNT; i++) GenSfx(i);
     SynthInit();
     recIntensity = (float *)calloc(maxFrames + 1, sizeof(float));
+    recTrack = (int *)calloc(maxFrames + 1, sizeof(int));
 }
 
-static void AudioRecordFrame(int frame, float intensity) { recFrame = frame; recIntensity[frame] = intensity; }
+static void AudioRecordFrame(int frame, float intensity, int track) { recFrame = frame; recIntensity[frame] = intensity; if (recTrack) recTrack[frame] = track; }
 
 static void AudioWriteWav(const char *path, int frames) {
     int spf = SR / 60, total = frames * spf;
@@ -339,7 +457,7 @@ static void AudioWriteWav(const char *path, int frames) {
     short tmp[2 * 735];
     musVolume = 0.55f * (S.musicVol / 10.0f);
     for (int f = 0; f < frames; f++) {
-        musTarget = recIntensity[f];
+        musTarget = recIntensity[f]; musReq = recTrack[f];
         MusicCallback(tmp, spf);
         for (int i = 0; i < spf; i++) { L[f * spf + i] += tmp[i * 2] / 32768.0f; R[f * spf + i] += tmp[i * 2 + 1] / 32768.0f; }
     }
@@ -381,8 +499,55 @@ static void AudioInit(void) {
     PlayAudioStream(musStream);
 }
 
-static void AudioUpdate(void) {
+//------------------------------------------------------------------ "my music": OGG/MP3/WAV files in ./music
+static FilePathList myFiles; static bool myScanned = false; static int myCount = 0;
+static int myOrder[256]; static int myPos = -1;
+static Music myMusic; static bool myPlaying = false;
+
+static int MyMusicCount(void) {
+    if (!myScanned) {
+        myScanned = true;
+        if (DirectoryExists("music")) {
+            myFiles = LoadDirectoryFilesEx("music", ".ogg;.mp3;.wav", false);
+            myCount = (int)myFiles.count; if (myCount > 256) myCount = 256;
+            for (int i = 0; i < myCount; i++) myOrder[i] = i;
+            for (int i = myCount - 1; i > 0; i--) { int j = rand() % (i + 1); int t = myOrder[i]; myOrder[i] = myOrder[j]; myOrder[j] = t; }
+        }
+        TraceLog(LOG_INFO, "NEONCLASH: %d file(s) in music folder", myCount);
+    }
+    return myCount;
+}
+
+static const char *myNowPlaying = "";
+static void MyMusicNext(void) {
+    if (myPlaying) { StopMusicStream(myMusic); UnloadMusicStream(myMusic); myPlaying = false; }
+    for (int tries = 0; tries < myCount; tries++) {
+        myPos = (myPos + 1) % myCount;
+        const char *path = myFiles.paths[myOrder[myPos]];
+        myMusic = LoadMusicStream(path);
+        if (IsMusicValid(myMusic)) {
+            myMusic.looping = false; PlayMusicStream(myMusic); myPlaying = true;
+            myNowPlaying = GetFileNameWithoutExt(path);
+            return;
+        }
+    }
+}
+
+static void AudioUpdate(int track, bool useMine) {
     if (!audioOk) return;
-    musVolume = 0.55f * (S.musicVol / 10.0f);
+    float mv = 0.55f * (S.musicVol / 10.0f);
+    if (useMine && MyMusicCount() > 0) {
+        musReq = -1;                       // fade the synth out
+        if (!myPlaying) MyMusicNext();
+        if (myPlaying) {
+            SetMusicVolume(myMusic, S.musicVol / 10.0f);
+            UpdateMusicStream(myMusic);
+            if (!IsMusicStreamPlaying(myMusic) || GetMusicTimePlayed(myMusic) >= GetMusicTimeLength(myMusic) - 0.05f) MyMusicNext();
+        }
+    } else {
+        if (myPlaying) { StopMusicStream(myMusic); UnloadMusicStream(myMusic); myPlaying = false; }
+        musReq = track;
+    }
+    musVolume = mv;
     musTarget = A.musicIntensity;
 }

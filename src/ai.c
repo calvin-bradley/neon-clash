@@ -1,10 +1,10 @@
 // NEON CLASH - CPU opponents / partners. They drive the same virtual pad a human does.
 
-static const float AI_AIMERR[3] = { 0.24f, 0.10f, 0.035f };
-static const float AI_TURN[3]   = { 3.5f, 7.0f, 14.0f };
-static const float AI_DODGE[3]  = { 0.05f, 0.45f, 0.9f };
-static const float AI_REACT[3]  = { 0.5f, 0.24f, 0.08f };
-static const float AI_LEAD[3]   = { 0.2f, 0.7f, 1.0f };
+static const float AI_AIMERR[3] = { 0.40f, 0.10f, 0.035f };
+static const float AI_TURN[3]   = { 2.5f, 7.0f, 14.0f };
+static const float AI_DODGE[3]  = { 0.0f, 0.45f, 0.9f };
+static const float AI_REACT[3]  = { 0.8f, 0.24f, 0.08f };
+static const float AI_LEAD[3]   = { 0.0f, 0.7f, 1.0f };
 
 static float WeaponSpeed(int w) {
     switch (w) { case W_SPREAD: return 1000; case W_RAPID: return 1350; case W_RAIL: return 100000; case W_HOMING: return 700; default: return 1150; }
@@ -111,12 +111,13 @@ static void AIThinkVersus(Player *p, float dt) {
         }
     }
     Vector2 mv = AIChooseMove(p, desired);
+    if (df == 0) mv = Vector2Scale(mv, 0.7f);
     ai->moveDir = mv; o->move = mv;
 
     float err; AIAimAt(p, t->pos, t->vel, dt, &err);
     if (los) ai->reactT += dt; else ai->reactT = 0;
     bool fire = los && ai->reactT > AI_REACT[df] && err < (p->weapon == W_RAIL ? 0.06f : 0.25f) && d < 1250;
-    if (df == 0 && fmodf(ai->wobbleT, 1.6f) > 1.0f) fire = false;
+    if (df == 0 && fmodf(ai->wobbleT, 2.2f) > 1.0f) fire = false;
     if (t->spawnT > 0) fire = false;
     o->aimMag = fire ? 1.0f : 0.4f;
 }
@@ -141,11 +142,17 @@ static void AIThinkCoop(Player *p, float dt) {
         float sc = d - (e->type == E_GUNNER ? 150 : 0);
         if (sc < bestScore) { bestScore = sc; target = e; }
     }
-    // keep a little space from partner
+    // partner: revive them if they're down, stay in tether range when someone is hurt
     Player *mate = &W.pl[1 - p->idx];
-    if (mate->active && mate->alive) {
+    if (mate->active && mate->downed) {
         Vector2 to = Vector2Subtract(mate->pos, p->pos); float d = Vector2Length(to) + 0.01f;
-        if (d < 200) desired = Vector2Subtract(desired, Vector2Scale(to, 0.6f * (200 - d) / 200 / d));
+        if (d > 60) desired = Vector2Add(Vector2Scale(desired, 0.4f), Vector2Scale(to, (d > 140 ? 3.0f : 1.5f) / d));
+        else desired = Vector2Scale(desired, 0.15f);
+    } else if (mate->active && mate->alive) {
+        Vector2 to = Vector2Subtract(mate->pos, p->pos); float d = Vector2Length(to) + 0.01f;
+        bool hurt = p->hp < p->maxHp || mate->hp < mate->maxHp;
+        if (hurt && d > 220) desired = Vector2Add(desired, Vector2Scale(to, 1.3f / d));
+        else if (d < 120) desired = Vector2Subtract(desired, Vector2Scale(to, 0.6f * (120 - d) / 120 / d));
     }
     float pd; PowerUp *pu = NearestPowerUp(p->pos, &pd);
     if (pu && pd < 520) desired = Vector2Add(desired, Vector2Scale(Vector2Normalize(Vector2Subtract(pu->pos, p->pos)), 1.1f));

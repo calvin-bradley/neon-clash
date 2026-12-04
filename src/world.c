@@ -13,11 +13,28 @@ static const Color E_COL[E_COUNT] = {
     { 255, 200, 90, 255 }, { 255, 60, 60, 255 }, { 255, 40, 120, 255 } };
 
 static void AIThink(Player *p, float dt);   // ai.c
+// coop.c
+static Vector2 FlowDir(Vector2 pos);
+static void CoopMapsUpdate(float dt, float realDt);
+static void CoopBeginMapChange(void);
+static void TetherUpdate(float dt);
+static void DownedUpdate(Player *p, float dt);
+static void DownPlayer(Player *v);
+static void BuildCoopMap(int m, float rise);
+static const char *CoopMapName(int m);
+static void HockeyStep(float dt, float realDt);     // hockey.c
+static void BreakoutStep(float dt, float realDt);   // breakout.c
 
 //------------------------------------------------------------------ geometry helpers
 static void AddWall(float x, float y, float w, float h) {
-    if (W.nWalls < MAX_WALLS) W.walls[W.nWalls++].r = (Rectangle){ x, y, w, h };
+    if (W.nWalls < MAX_WALLS) {
+        Wall *wl = &W.walls[W.nWalls++];
+        memset(wl, 0, sizeof(*wl));
+        wl->r = wl->base = (Rectangle){ x, y, w, h };
+        wl->rise = 1;
+    }
 }
+static inline bool WallSolid(const Wall *wl) { return wl->rise > 0.5f; }
 
 static void BuildArena(int a) {
     W.nWalls = 0; W.hasWell = false; W.arena = a; W.accent = ARENA_COL[a];
@@ -75,6 +92,7 @@ static int CollideWorld(Vector2 *pos, Vector2 *vel, float r, float bounce) {
     int hits = 0;
     Vector2 push, n;
     for (int i = 0; i < W.nWalls; i++) {
+        if (!WallSolid(&W.walls[i])) continue;
         if (CircleRect(*pos, r, W.walls[i].r, &push, &n)) {
             *pos = Vector2Add(*pos, push);
             float vn = Vector2DotProduct(*vel, n);
@@ -106,13 +124,14 @@ static bool SegRect(Vector2 a, Vector2 b, Rectangle R) {
 }
 
 static bool LineOfSight(Vector2 a, Vector2 b) {
-    for (int i = 0; i < W.nWalls; i++) if (SegRect(a, b, W.walls[i].r)) return false;
+    for (int i = 0; i < W.nWalls; i++) if (WallSolid(&W.walls[i]) && SegRect(a, b, W.walls[i].r)) return false;
     return true;
 }
 
 static bool PointBlocked(Vector2 p, float margin) {
     if (p.x < AL + margin || p.x > AR - margin || p.y < AT + margin || p.y > AB - margin) return true;
     for (int i = 0; i < W.nWalls; i++) {
+        if (W.walls[i].rise < 0.05f) continue;
         Rectangle r = W.walls[i].r;
         if (p.x > r.x - margin && p.x < r.x + r.width + margin && p.y > r.y - margin && p.y < r.y + r.height + margin) return true;
     }
@@ -127,6 +146,7 @@ static float Raycast(Vector2 o, Vector2 d, Vector2 *nrm) {
     if (d.y > 1e-6f) { float t = (AB - o.y) / d.y; if (t < best) { best = t; bn = V2(0, -1); } }
     if (d.y < -1e-6f) { float t = (AT - o.y) / d.y; if (t < best) { best = t; bn = V2(0, 1); } }
     for (int i = 0; i < W.nWalls; i++) {
+        if (!WallSolid(&W.walls[i])) continue;
         Rectangle R = W.walls[i].r;
         float tx1, tx2, ty1, ty2;
         if (fabsf(d.x) < 1e-6f) { if (o.x < R.x || o.x > R.x + R.width) continue; tx1 = -1e9f; tx2 = 1e9f; }
@@ -332,7 +352,20 @@ static void HurtPlayer(Player *v, float dmg, Vector2 dir, int attacker) {
         return;
     }
     if (attacker >= 0 && attacker < 2) { W.pl[attacker].hits++; W.pl[attacker].dmgDealt += dmg; }
-    if (W.mode == MODE_COOP) { KillPlayer(v, attacker); return; }
+    if (W.mode == MODE_COOP) {
+        v->hp -= 1; v->hitFlash = 1; v->invuln = 1.2f; v->healT = 0;
+        v->vel = Vector2Add(v->vel, Vector2Scale(dir, 320));
+        Burst(v->pos, 26, 150, 650, v->col, 0.5f, PK_SPARK);
+        Burst(v->pos, 10, 100, 400, WHITE, 0.3f, PK_SPARK);
+        GridForce(v->pos, 16, 200);
+        Kick(0.3f, 0.05f, 0.008f);
+        Flash(C_RED, 0.12f);
+        PlaySfx(SFX_HIT, 0.7f, 0.9f);
+        Rumble(v->dev, 0.8f, 0.6f, 180);
+        if (W.mult > 1) { W.mult--; W.multKills = 0; }
+        if (v->hp <= 0) { v->hp = 0; DownPlayer(v); }
+        return;
+    }
     v->hp -= dmg; v->hitFlash = 1;
     v->vel = Vector2Add(v->vel, Vector2Scale(dir, 280));
     Burst(v->pos, 24, 150, 650, v->col, 0.5f, PK_SPARK);
@@ -349,12 +382,14 @@ static void ApplyPowerUp(Player *p, int type);
 static void PlayerUpdate(Player *p, float dt) {
     if (!p->active) return;
     if (!p->alive) {
+        if (W.mode == MODE_COOP && p->downed) { DownedUpdate(p, dt); return; }
         if (W.mode == MODE_COOP && p->respawnT > 0) {
             p->respawnT -= dt;
             if (p->respawnT <= 0) {
                 Vector2 sp = V2(ACX + (p->idx == 0 ? -120 : 120), ACY);
                 for (int i = 0; i < MAX_ENEMIES; i++)
                     if (W.en[i].active && Vector2Distance(W.en[i].pos, sp) < 300 && W.en[i].type != E_WELL) { Explosion(W.en[i].pos, E_COL[W.en[i].type], 0.5f); W.en[i].active = false; }
+                if (PointBlocked(sp, PLAYER_R + 4)) sp = RandomFreeSpot(60, 0);
                 SpawnPlayer(p, sp, -PI / 2);
                 PlaySfx(SFX_SPAWN, 0.6f, 0.8f);
             }
@@ -425,14 +460,18 @@ static void PlayerUpdate(Player *p, float dt) {
     if (CollideWorld(&p->pos, &p->vel, PLAYER_R, 0.3f) && p->dashT > 0) GridForce(p->pos, 6, 100);
 
     // storm zone
-    if (W.mode == MODE_VS && W.stormInset > 0) {
+    if ((W.mode == MODE_VS || W.mode == MODE_COOP) && W.stormInset > 0) {
         float ix = W.stormInset, iy = W.stormInset * 0.55f;
         Rectangle in2 = { AL + ix, AT + iy, (AR - AL) - 2 * ix, (AB - AT) - 2 * iy };
         if (!CheckCollisionPointRec(p->pos, in2)) {
             Vector2 c = V2(ACX, ACY), to = Vector2Normalize(Vector2Subtract(c, p->pos));
             p->vel = Vector2Add(p->vel, Vector2Scale(to, 1400 * dt));
             p->stormTick -= dt;
-            if (p->stormTick <= 0 && W.phase == PH_FIGHT) {
+            if (p->stormTick <= 0 && W.phase == PH_FIGHT && W.mode == MODE_COOP) {
+                p->stormTick = 1.3f;
+                HurtPlayer(p, 1, to, -1);
+                if (!p->alive) return;
+            } else if (p->stormTick <= 0 && W.phase == PH_FIGHT) {
                 p->stormTick = 0.45f;
                 p->hp -= 0.6f; p->hitFlash = 1;
                 Burst(p->pos, 10, 100, 400, C_RED, 0.4f, PK_SPARK);
@@ -464,11 +503,12 @@ static void PlayerUpdate(Player *p, float dt) {
 
 //------------------------------------------------------------------ power-ups
 static void SpawnPowerUp(void) {
-    int n = 0; for (int i = 0; i < MAX_POWERUPS; i++) if (W.pu[i].active) n++;
+    int n = 0; for (int i = 0; i < MAX_POWERUPS; i++) if (W.pu[i].active && W.pu[i].type != PU_REPAIR) n++;
     if (n >= (W.mode == MODE_COOP ? 3 : 2)) return;
     for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) {
         PowerUp *u = &W.pu[i];
         u->active = true; u->pos = RandomFreeSpot(80, 200); u->life = 12; u->t = 0;
+        if (PointBlocked(u->pos, 40)) { u->active = false; return; }
         if (W.mode == MODE_COOP) {
             float r = frand();
             u->type = r < 0.08f ? PU_NOVA : (r < 0.24f ? PU_SHIELD : rand() % 4);
@@ -501,6 +541,10 @@ static void ApplyPowerUp(Player *p, int type) {
         case PU_HOMING: p->weapon = W_HOMING; p->weaponT = 12; break;
         case PU_SHIELD: p->shieldT = 12; break;
         case PU_NOVA: NovaBomb(p); break;
+        case PU_REPAIR:
+            if (p->hp < p->maxHp) { p->hp = fminf(p->maxHp, p->hp + 2); PlaySfx(SFX_HEAL, 0.6f, 1); Burst(p->pos, 24, 80, 300, C_GREEN, 0.6f, PK_DOT); }
+            else { W.score += 500L * W.mult; AddText(V2(p->pos.x, p->pos.y - 70), "+500", C_GREEN, 34, 1.0f); }
+            break;
     }
 }
 
@@ -599,6 +643,16 @@ static void KillEnemy(Enemy *e, int killer) {
         AddText(V2(ACX, AT + 70), buf, C_GOLD, 46, 1.4f);
         PlaySfx(SFX_POWERUP, 0.4f, 1.5f);
     }
+    {
+        bool hurt = false;
+        for (int k = 0; k < 2; k++) if (W.pl[k].active && (W.pl[k].hp < W.pl[k].maxHp || W.pl[k].downed)) hurt = true;
+        if (frand() < (hurt ? 0.07f : 0.035f) && !PointBlocked(e->pos, 30)) {
+            for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) {
+                W.pu[i] = (PowerUp){ true, e->pos, PU_REPAIR, 9, 0 };
+                break;
+            }
+        }
+    }
     if (W.score >= W.nextLife) {
         W.lives++; W.nextLife += 100000;
         AddText(V2(ACX, ACY - 120), "EXTRA SHIP", C_GREEN, 60, 2.0f);
@@ -640,6 +694,10 @@ static void EnemiesUpdate(float dt) {
             case E_SEEKER: case E_MINI: case E_SPLITTER: case E_DODGER: {
                 float maxSp = (e->type == E_SEEKER ? 250 : e->type == E_MINI ? 330 : e->type == E_SPLITTER ? 150 : 225) * speedScale;
                 Vector2 dir = toT;
+                if (tg && W.nWalls > 0 && !LineOfSight(e->pos, tg->pos)) {
+                    Vector2 fd = FlowDir(e->pos);
+                    if (fd.x != 0 || fd.y != 0) dir = fd;
+                }
                 if (e->type == E_MINI || e->type == E_SPLITTER) dir = Vector2Normalize(Vector2Add(dir, Vector2Scale(VPerp(toT), sinf(e->t * 5 + i) * 0.6f)));
                 e->vel = Vector2Add(e->vel, Vector2Scale(dir, 1000 * dt));
                 float sp = Vector2Length(e->vel); if (sp > maxSp) e->vel = Vector2Scale(e->vel, maxSp / sp);
@@ -665,6 +723,7 @@ static void EnemiesUpdate(float dt) {
             case E_GUNNER: {
                 if (tg) {
                     float want = 430;
+                    if (W.nWalls > 0 && !LineOfSight(e->pos, tg->pos)) { Vector2 fd = FlowDir(e->pos); if (fd.x != 0 || fd.y != 0) toT = fd; td = want + 200; }
                     Vector2 desire = Vector2Add(Vector2Scale(toT, (td - want) / 200.0f), Vector2Scale(VPerp(toT), 0.7f * (i & 1 ? 1 : -1)));
                     e->vel = Vector2Add(e->vel, Vector2Scale(desire, 500 * dt));
                     float sp = Vector2Length(e->vel); if (sp > 170) e->vel = Vector2Scale(e->vel, 170 / sp);
@@ -747,7 +806,7 @@ static int PickEnemyType(int wave) {
 
 static void StartWave(int n) {
     W.wave = n;
-    W.toSpawn = (int)fminf(14 + n * 7, 180);
+    W.toSpawn = (int)fminf(18 + n * 8, 220);
     W.spawnT = 0.6f; W.waveKills = 0;
     W.phase = PH_WAVEINTRO; W.phaseT = 0;
     PlaySfx(SFX_WAVE, 0.6f, 1);
@@ -763,7 +822,7 @@ static void CoopSpawner(float dt) {
     int size;
     if (type == E_WELL) size = 1;
     else if (type == E_SPLITTER || type == E_GUNNER) size = 1 + rand() % 2 + n / 6;
-    else size = 3 + rand() % 4 + n / 2;
+    else size = 4 + rand() % 4 + n / 2;
     if (swarm && type == E_SEEKER) size += 4;
     if (size > 16) size = 16;
     if (size > W.toSpawn) size = W.toSpawn;
@@ -779,7 +838,7 @@ static void CoopSpawner(float dt) {
     }
     W.toSpawn -= size;
     PlaySfx(SFX_SPAWN, 0.3f, type == E_WELL ? 0.6f : frange(0.9f, 1.2f));
-    W.spawnT = fmaxf(0.3f, 1.5f - n * 0.09f) * frange(0.8f, 1.2f);
+    W.spawnT = fmaxf(0.25f, 1.3f - n * 0.08f) * frange(0.8f, 1.2f);
 }
 
 //------------------------------------------------------------------ bullets
@@ -926,18 +985,17 @@ static void StartCoop(bool p2, bool p2cpu) {
     FxClear();
     GridInit();
     W.mode = MODE_COOP; W.timeScale = 1; W.camZoom = 1;
-    BuildArena(4);
-    W.accent = (Color){ 120, 80, 255, 255 };
+    BuildCoopMap(0, 1);
     InitPlayer(&W.pl[0], 0, false, DeviceForPlayer(0) < 0 ? DEV_KB : DeviceForPlayer(0), 1);
-    W.pl[0].maxHp = W.pl[0].hp = 1;
+    W.pl[0].maxHp = W.pl[0].hp = 5;
     if (p2) {
         int d2 = p2cpu ? -1 : DeviceForPlayer(1);
         InitPlayer(&W.pl[1], 1, p2cpu || d2 < 0, d2, 2);
-        W.pl[1].maxHp = W.pl[1].hp = 1;
+        W.pl[1].maxHp = W.pl[1].hp = 5;
         SpawnPlayer(&W.pl[1], V2(ACX + 120, ACY), -PI / 2);
     }
     SpawnPlayer(&W.pl[0], V2(ACX - 120, ACY), -PI / 2);
-    W.lives = 4; W.mult = 1; W.score = 0; W.nextLife = 100000;
+    W.lives = 2; W.mult = 1; W.score = 0; W.nextLife = 100000;
     W.puTimer = 6;
     StartWave(1);
 }
@@ -974,14 +1032,14 @@ static void VsPhaseUpdate(float dt, float realDt) {
                         if (W.lastWinner == 0) VSS.winsP1++; else VSS.winsP2++;
                         SaveData();
                     }
-                    PlaySfx(SFX_WAVE, 0.6f, 1);
+                    PlaySfx(SFX_FANFARE, 0.7f, 1);
                     A.endSel = 0;
                 } else StartRound();
             }
             break;
         case PH_MATCHEND:
             W.phaseT += realDt;
-            if (W.attract && W.phaseT > 3.5f) StartVersus(true, -1, 3, true, 1);
+            if (W.attract && W.phaseT > 3.5f) A.attractT = 999;
             break;
     }
 }
@@ -1002,6 +1060,7 @@ static void CoopPhaseUpdate(float dt, float realDt) {
                 AddText(V2(ACX, ACY + 60), buf, C_GOLD, 48, 2.0f);
                 PlaySfx(SFX_POWERUP, 0.6f, 0.8f);
                 for (int i = 0; i < MAX_BULLETS; i++) if (W.bullets[i].kind == BK_ENEMY) W.bullets[i].active = false;
+                CoopBeginMapChange();
             }
             break;
         case PH_WAVECLEAR:
@@ -1012,17 +1071,22 @@ static void CoopPhaseUpdate(float dt, float realDt) {
             W.phaseT += realDt;
             break;
     }
+    CoopMapsUpdate(dt, realDt);
     if (W.phase != PH_GAMEOVER) {
         bool anyAlive = false, anyPending = false;
         for (int k = 0; k < 2; k++) {
-            if (!W.pl[k].active) continue;
-            if (W.pl[k].alive) anyAlive = true;
-            else if (W.pl[k].respawnT > 0) anyPending = true;
+            Player *p = &W.pl[k];
+            if (!p->active) continue;
+            if (p->alive) anyAlive = true;
+            else if (p->respawnT > 0) anyPending = true;
+            else if (p->downed && W.lives > 0) anyPending = true;
         }
         if (!anyAlive && !anyPending) {
             W.phase = PH_GAMEOVER; W.phaseT = 0;
+            for (int k = 0; k < 2; k++) if (W.pl[k].downed) { W.pl[k].downed = false; W.pl[k].out = true; Explosion(W.pl[k].pos, W.pl[k].col, 1.2f); }
             SlowMo(0.3f, 2.0f);
             PlaySfx(SFX_BIGBOOM, 0.7f, 0.7f);
+            PlaySfx(SFX_LOSE, 0.6f, 1);
             A.endSel = 0;
         }
     }
@@ -1044,19 +1108,23 @@ static void WorldStep(float realDt) {
     float dt = realDt * W.timeScale;
     W.time += dt;
     GridUpdate(W.timeScale);
-    if (W.hasWell) GridForceH(WellPos(), -2.5f - 1.2f * sinf(W.wellPulse * 4), 330, 0.04f);
+    bool shooter = W.mode == MODE_VS || W.mode == MODE_COOP;
+    if (W.hasWell && shooter) GridForceH(WellPos(), -2.5f - 1.2f * sinf(W.wellPulse * 4), 330, 0.04f);
     for (int k = 0; k < 2; k++) {
         Player *p = &W.pl[k];
         if (!p->active) continue;
         p->inPrev = p->in;
-        if (p->cpu) AIThink(p, dt);
+        if (p->cpu) { if (shooter) AIThink(p, dt); }
         else if (p->dev >= 0) p->in = pads[p->dev].cur;
         else memset(&p->in, 0, sizeof(p->in));
+        if (!shooter) continue;
         if (W.phase == PH_COUNTDOWN || W.phase == PH_MATCHEND || (W.mode == MODE_COOP && W.phase == PH_GAMEOVER)) {
             memset(&p->in.btn, 0, sizeof(p->in.btn)); p->in.aimMag = 0;
             if (W.phase != PH_COUNTDOWN) p->in.move = V2(0, 0);
         }
     }
+    if (W.mode == MODE_HOCKEY) { HockeyStep(dt, realDt); FxUpdate(dt, realDt); return; }
+    if (W.mode == MODE_BREAKOUT) { BreakoutStep(dt, realDt); FxUpdate(dt, realDt); return; }
     if (W.mode == MODE_VS) VsPhaseUpdate(dt, realDt); else CoopPhaseUpdate(dt, realDt);
     PlayerUpdate(&W.pl[0], dt);
     PlayerUpdate(&W.pl[1], dt);
@@ -1075,7 +1143,7 @@ static void WorldStep(float realDt) {
             }
         }
     }
-    if (W.mode == MODE_COOP) EnemiesUpdate(dt);
+    if (W.mode == MODE_COOP) { EnemiesUpdate(dt); TetherUpdate(dt); }
     BulletsUpdate(dt);
     PowerUpsUpdate(dt);
     FxUpdate(dt, realDt);
