@@ -39,6 +39,7 @@ static float GoalHalf(int side) { return HK_GOAL_HALF * (HK.wideT[side] > 0 ? 1.
 
 static void HockeyPlacePuck(Puck *p, Vector2 pos) {
     p->active = true; p->pos = pos; p->vel = V2(0, 0); p->r = HK_PUCK_R; p->age = 0; p->lastTouch = -1; p->mpWarned = false;
+    p->temp = false; p->respawnT = 0;   // a slot once used by a multi puck must come back as a normal puck
     for (int i = 0; i < HK_TRAIL; i++) p->trail[i] = pos;
     AddRing(pos, 120, 0.5f, 6, WHITE);
     GridForce(pos, 14, 200);
@@ -47,7 +48,7 @@ static void HockeyPlacePuck(Puck *p, Vector2 pos) {
 static void HockeyResetPositions(int servingTo) {
     W.pl[0].pos = V2(AL + 200, ACY); W.pl[1].pos = V2(AR - 200, ACY);
     W.pl[0].vel = W.pl[1].vel = V2(0, 0);
-    for (int i = 0; i < HK_MAX_PUCKS; i++) HK.pk[i].active = false;
+    for (int i = 0; i < HK_MAX_PUCKS; i++) { HK.pk[i].active = false; HK.pk[i].temp = false; HK.pk[i].respawnT = 0; }
     for (int i = 0; i < HK.basePucks; i++) {
         float x = servingTo < 0 ? ACX : (servingTo == 0 ? ACX - 260 : ACX + 260);
         float y = HK.basePucks == 1 ? ACY : ACY + (i - (HK.basePucks - 1) * 0.5f) * 220;
@@ -73,6 +74,10 @@ static void StartHockey(bool attract, int p2mode, int firstTo, int pucks, bool w
 
 static void HockeyGoal(Puck *p, int side) {   // side = goal it went into (0 left, 1 right)
     int scorer = 1 - side;
+    if (W.phase != PH_FIGHT) {   // a second puck going in during the goal celebration doesn't count
+        Explosion(p->pos, WHITE, 0.5f); p->active = false; p->respawnT = 0;
+        return;
+    }
     HK.score[scorer]++; HK.goals[scorer]++; HK.lastScorer = scorer;
     Vector2 gp = V2(side == 0 ? AL : AR, Clamp(p->pos.y, ACY - GoalHalf(side), ACY + GoalHalf(side)));
     Color c = W.pl[scorer].col;
@@ -286,7 +291,7 @@ static void HockeyPowerUps(float dt) {
             Puck *p = &HK.pk[j];
             if (p->active && p->lastTouch >= 0 && Vector2Distance(p->pos, HK.pu[i].pos) < p->r + 28) who = p->lastTouch;
         }
-        if (who < 0) continue;
+        if (who < 0 || W.phase != PH_FIGHT) continue;   // no pickups during the goal celebration
         int t = HK.pu[i].type;
         HK.pu[i].active = false;
         switch (t) {
@@ -334,9 +339,17 @@ static void HockeyStep(float dt, float realDt) {
         if (W.pl[k].cpu) HockeyAI(&W.pl[k], dt);
         HockeyStrikerUpdate(&W.pl[k], dt);
     }
+    if (W.phase == PH_FIGHT) {   // safety net: there must always be a puck on the table or on its way
+        int live = 0;
+        for (int i = 0; i < HK_MAX_PUCKS; i++) if (HK.pk[i].active || HK.pk[i].respawnT > 0) live++;
+        if (live == 0) { HK.pk[0].respawnT = 1.0f; HK.pk[0].temp = false; }
+    }
     if (W.phase == PH_FIGHT || W.phase == PH_ROUNDEND) {
         for (int i = 0; i < HK_MAX_PUCKS; i++) {
             Puck *p = &HK.pk[i];
+            if (p->active && (p->pos.x < AL - 200 || p->pos.x > AR + 200 || p->pos.y < AT - 100 || p->pos.y > AB + 100 || isnan(p->pos.x) || isnan(p->pos.y))) {
+                p->active = false; p->respawnT = p->temp ? 0 : 0.8f;   // escaped the table somehow: bring it back
+            }
             if (!p->active) {
                 if (p->respawnT > 0 && W.phase == PH_FIGHT) { p->respawnT -= dt; if (p->respawnT <= 0) { HockeyPlacePuck(p, V2(ACX, frange(ACY - 200, ACY + 200))); PlaySfx(SFX_SPAWN, 0.4f, 1.2f); } }
                 continue;

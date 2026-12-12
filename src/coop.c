@@ -225,7 +225,7 @@ static void TetherUpdate(float dt) {
         float t = Vector2DotProduct(rel, d);
         if (t < 0 || t > len) continue;
         if (Vector2Length(Vector2Subtract(rel, Vector2Scale(d, t))) < e->radius + 8) {
-            e->hp -= (e->type == E_WELL || e->type == E_BOSS ? 1.5f : 3.0f) * dt; e->hitFlash = 0.6f;
+            e->hp -= (e->type == E_WELL || IsBig(e->type) ? 1.5f : 3.0f) * dt; e->hitFlash = 0.6f;
             if (frand() < 0.4f) Emit(PK_SPARK, e->pos, VAng(frange(0, 6.28f), frange(150, 400)), 0.25f, 2, ColLerp(C_P1, C_P2, t / len), 4);
             if (W.tetherZap <= 0) { W.tetherZap = 0.12f; PlaySfx(SFX_ZAP, 0.25f, frange(0.9f, 1.2f)); }
             if (e->hp <= 0) KillEnemy(e, -2);
@@ -278,7 +278,7 @@ static void DownPlayer(Player *v) {
     v->weapon = W_BLASTER; v->shieldT = 0;
     for (int i = 0; i < MAX_ENEMIES; i++) {
         Enemy *e = &W.en[i];
-        if (e->active && e->type != E_WELL && e->type != E_BOSS && Vector2Distance(e->pos, v->pos) < CD()->clearR) { Explosion(e->pos, E_COL[e->type], 0.5f); e->active = false; }
+        if (e->active && e->type != E_WELL && !IsBig(e->type) && Vector2Distance(e->pos, v->pos) < CD()->clearR) { Explosion(e->pos, E_COL[e->type], 0.5f); e->active = false; }
     }
     SlowMo(0.35f, 0.7f);
 }

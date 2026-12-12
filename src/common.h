@@ -14,7 +14,7 @@
 #include <time.h>
 
 #define GAME_TITLE   "NEON CLASH"
-#define GAME_VERSION "1.2"
+#define GAME_VERSION "1.3"
 
 // Virtual resolution. Everything is laid out in this space.
 #define VW 1920
@@ -189,7 +189,8 @@ typedef struct {
     Color col;
 } Bullet;
 
-enum { E_DRIFTER, E_SEEKER, E_DODGER, E_SPLITTER, E_MINI, E_GUNNER, E_WELL, E_CHARGER, E_SNIPER, E_BOSS, E_COUNT };
+enum { E_DRIFTER, E_SEEKER, E_DODGER, E_SPLITTER, E_MINI, E_GUNNER, E_WELL, E_CHARGER, E_SNIPER, E_BOSS,
+       E_WARDEN, E_HYDRA, E_POD, E_BRUTE, E_TWIN, E_HIVE, E_COUNT };
 typedef struct {
     bool active;
     int type;
@@ -197,6 +198,7 @@ typedef struct {
     float hp, maxHp, radius, t, spawnT, angle, hitFlash, fireCD, dodgeCD;
     int score;
     int state; float stateT, shield; bool elite; Vector2 aimDir;
+    int link; float aux;    // link: partner/parent enemy index (twins, hydra pods)
 } Enemy;
 
 typedef struct { bool active; Vector2 pos; int type; float life, t; } PowerUp;
@@ -234,7 +236,7 @@ typedef struct {
     bool newHi;
     int map, nextMap, mapPhase; float mapT;   // co-op map rotation (mapPhase 0 idle, 1 sinking, 2 rising)
     bool zoneMap; float tetherZap;
-    bool bossSpawned; int bossVolley;
+    bool bossSpawned, miniSpawned; int bossVolley, waveTotal;
     Color accentTarget;
     int track;              // music track for this mode/map
     // juice

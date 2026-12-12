@@ -6,13 +6,23 @@ static const Color ARENA_COL[NUM_ARENAS] = {
     { 40, 150, 255, 255 }, { 255, 140, 30, 255 }, { 60, 255, 140, 255 }, { 255, 40, 120, 255 }, { 150, 90, 255, 255 },
     { 255, 220, 40, 255 }, { 0, 255, 200, 255 } };
 
-static const float E_R[E_COUNT]   = { 20, 18, 20, 27, 12, 22, 36, 22, 20, 64 };
-static const float E_HP[E_COUNT]  = { 1, 1, 2, 4, 1, 3, 24, 4, 3, 380 };
-static const int E_SCORE[E_COUNT] = { 50, 100, 150, 200, 40, 250, 750, 300, 350, 10000 };
+static const float E_R[E_COUNT]   = { 20, 18, 20, 27, 12, 22, 36, 22, 20, 64,   60, 72, 26, 42, 28, 48 };
+static const float E_HP[E_COUNT]  = { 1, 1, 2, 4, 1, 3, 24, 4, 3, 380,          460, 300, 34, 46, 30, 60 };
+static const int E_SCORE[E_COUNT] = { 50, 100, 150, 200, 40, 250, 750, 300, 350, 10000, 15000, 20000, 1000, 3000, 2000, 3000 };
 static const Color E_COL[E_COUNT] = {
     { 70, 140, 255, 255 }, { 60, 255, 120, 255 }, { 190, 90, 255, 255 }, { 255, 150, 40, 255 },
     { 255, 200, 90, 255 }, { 255, 60, 60, 255 }, { 255, 40, 120, 255 },
-    { 255, 120, 0, 255 }, { 255, 255, 255, 255 }, { 255, 30, 60, 255 } };
+    { 255, 120, 0, 255 }, { 255, 255, 255, 255 }, { 255, 30, 60, 255 },
+    { 0, 220, 255, 255 }, { 120, 255, 60, 255 }, { 190, 255, 120, 255 }, { 255, 140, 40, 255 }, { 255, 80, 255, 255 }, { 255, 230, 60, 255 } };
+static inline bool IsBoss(int t) { return t == E_BOSS || t == E_WARDEN || t == E_HYDRA; }
+static inline bool IsMiniBoss(int t) { return t == E_BRUTE || t == E_TWIN || t == E_HIVE; }
+static inline bool IsBig(int t) { return IsBoss(t) || IsMiniBoss(t) || t == E_POD; }   // no knockback, not cleared by respawns
+static const char *BigName(int t) {
+    switch (t) { case E_BOSS: return "OVERMIND"; case E_WARDEN: return "WARDEN"; case E_HYDRA: return "HYDRA";
+                 case E_BRUTE: return "BRUTE"; case E_TWIN: return "TWIN"; case E_HIVE: return "HIVE"; default: return ""; } }
+// bosses rotate every 10 waves: Overmind, Warden, Hydra, then round again tougher
+static inline int BossForWave(int n) { static const int b[3] = { E_BOSS, E_WARDEN, E_HYDRA }; return b[(n / 10 - 1) % 3]; }
+static inline int BossNumber(int n) { return n / 10; }
 
 // co-op difficulty
 typedef struct { float hp, hpWave, speed, spawn, heal, repair, revive, down, pts; int ships, eliteFrom; float elite, clearR; } CoopTune;
@@ -26,6 +36,9 @@ static const Color DIFF_COL[4] = { { 60, 255, 140, 255 }, { 40, 200, 255, 255 },
 static inline const CoopTune *CD(void) { return &COOP_TUNE[(int)Clamp(S.coopDiff, 0, 3)]; }
 static inline bool BossWave(int n) { return n > 0 && n % 10 == 0; }
 static inline bool SwarmWave(int n) { return n % 5 == 0 && !BossWave(n); }
+// mini boss waves: 7, 13, 17, 23, 27 ... cycling Brute, Twins, Hive
+static inline bool MiniWave(int n) { return n >= 7 && (n % 10 == 7 || n % 10 == 3); }
+static inline int MiniForWave(int n) { static const int m[3] = { E_BRUTE, E_TWIN, E_HIVE }; return m[(n / 10 * 2 + (n % 10 == 7 ? 1 : 0) - 1) % 3]; }
 
 static void AIThink(Player *p, float dt);   // ai.c
 // coop.c
@@ -449,7 +462,7 @@ static void PlayerUpdate(Player *p, float dt) {
             if (p->respawnT <= 0) {
                 Vector2 sp = V2(ACX + (p->idx == 0 ? -120 : 120), ACY);
                 for (int i = 0; i < MAX_ENEMIES; i++)
-                    if (W.en[i].active && Vector2Distance(W.en[i].pos, sp) < CD()->clearR + 40 && W.en[i].type != E_WELL && W.en[i].type != E_BOSS) { Explosion(W.en[i].pos, E_COL[W.en[i].type], 0.5f); W.en[i].active = false; }
+                    if (W.en[i].active && Vector2Distance(W.en[i].pos, sp) < CD()->clearR + 40 && W.en[i].type != E_WELL && !IsBig(W.en[i].type)) { Explosion(W.en[i].pos, E_COL[W.en[i].type], 0.5f); W.en[i].active = false; }
                 if (PointBlocked(sp, PLAYER_R + 4)) sp = RandomFreeSpot(60, 0);
                 SpawnPlayer(p, sp, -PI / 2);
                 PlaySfx(SFX_SPAWN, 0.6f, 0.8f);
@@ -590,7 +603,7 @@ static void NovaBomb(Player *p) {
     Kick(0.9f, 0.08f, 0.03f);
     for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].spawnT <= 0) {
         Enemy *e = &W.en[i];
-        if (e->type == E_BOSS) { e->hp -= e->maxHp * 0.25f; e->hitFlash = 1; if (e->hp <= 0) KillEnemy(e, p->idx); }
+        if (IsBoss(e->type) || IsMiniBoss(e->type)) { e->hp -= e->maxHp * 0.25f; e->hitFlash = 1; if (e->hp <= 0) KillEnemy(e, p->idx); }
         else KillEnemy(e, p->idx);
     }
     for (int i = 0; i < MAX_BULLETS; i++) if (W.bullets[i].active && W.bullets[i].kind == BK_ENEMY) W.bullets[i].active = false;
@@ -652,10 +665,13 @@ static Enemy *SpawnEnemy(int type, Vector2 pos, float spawnDelay) {
         float hpScale = 1.0f + (W.wave > 8 ? (W.wave - 8) * 0.08f : 0);
         const CoopTune *cd = CD();
         float hp = E_HP[type] * (type == E_WELL ? hpScale : 1.0f);
-        if (type != E_MINI && type != E_BOSS) hp *= cd->hp * (1 + cd->hpWave * fmaxf(0, W.wave - 3));
-        if (type == E_BOSS) hp *= cd->hp * (1 + 0.45f * (W.wave / 10 - 1)) * (W.pl[1].active ? 1.0f : 0.7f);
+        float solo = W.pl[1].active ? 1.0f : 0.7f;
+        if (IsBoss(type) || type == E_POD) hp *= cd->hp * (1 + 0.45f * fmaxf(0, BossNumber(W.wave) - 1)) * solo;
+        else if (IsMiniBoss(type)) hp *= cd->hp * (1 + 0.07f * W.wave) * solo;
+        else if (type != E_MINI) hp *= cd->hp * (1 + cd->hpWave * fmaxf(0, W.wave - 3));
         e->score = (int)(E_SCORE[type] * cd->pts);
-        if (W.wave >= cd->eliteFrom && type != E_MINI && type != E_WELL && type != E_BOSS && frand() < cd->elite) {
+        e->link = -1;
+        if (W.wave >= cd->eliteFrom && type != E_MINI && type != E_WELL && !IsBig(type) && frand() < cd->elite) {
             e->elite = true; hp *= 2.5f; e->score *= 3; e->radius *= 1.18f;
         }
         e->hp = e->maxHp = hp;
@@ -705,17 +721,28 @@ static void KillEnemy(Enemy *e, int killer) {
             if (m) m->vel = VAng(i * 2.094f + frange(-0.3f, 0.3f), 380);
         }
     }
-    if (e->type == E_BOSS) {
+    if (IsBoss(e->type)) {
         AddShock(e->pos, 1.6f, 1.6f);
         AddRing(e->pos, 1400, 1.5f, 30, WHITE);
-        AddRing(e->pos, 900, 1.1f, 20, E_COL[E_BOSS]);
-        for (int k = 0; k < 6; k++) Explosion(Vector2Add(e->pos, VAng(k * 1.047f, 70)), E_COL[E_BOSS], 0.9f);
+        AddRing(e->pos, 900, 1.1f, 20, E_COL[e->type]);
+        for (int k = 0; k < 6; k++) Explosion(Vector2Add(e->pos, VAng(k * 1.047f, 70)), E_COL[e->type], 0.9f);
         Flash(WHITE, 0.7f); GridForce(e->pos, 90, 1200);
         Kick(1.2f, 0.15f, 0.04f); SlowMo(0.25f, 1.4f);
         PlaySfx(SFX_BIGBOOM, 1.0f, 0.8f); PlaySfx(SFX_FANFARE, 0.8f, 1);
-        AddText(V2(ACX, ACY - 160), "OVERMIND DESTROYED", C_GOLD, 72, 2.4f);
+        AddText(V2(ACX, ACY - 160), TextFormat("%s DESTROYED", BigName(e->type)), C_GOLD, 72, 2.4f);
+        AddText(V2(ACX, ACY - 90), "EXTRA SHIP", C_GREEN, 50, 2.4f);
+        W.lives++; PlaySfx(SFX_LIFE, 0.7f, 1);
         for (int i = 0; i < MAX_BULLETS; i++) if (W.bullets[i].active && W.bullets[i].kind == BK_ENEMY) W.bullets[i].active = false;
         for (int k = 0; k < 2; k++) Rumble(W.pl[k].dev, 1, 1, 700);
+    }
+    if (IsMiniBoss(e->type)) {
+        AddShock(e->pos, 0.9f, 0.9f);
+        AddRing(e->pos, 600, 1.0f, 16, E_COL[e->type]);
+        for (int k = 0; k < 3; k++) Explosion(Vector2Add(e->pos, VAng(k * 2.09f, 40)), E_COL[e->type], 0.7f);
+        Flash(E_COL[e->type], 0.3f); GridForce(e->pos, 50, 600);
+        Kick(0.7f, 0.08f, 0.02f);
+        PlaySfx(SFX_BIGBOOM, 0.8f, 1.0f);
+        AddText(V2(e->pos.x, e->pos.y - 60), TextFormat("%s DOWN", BigName(e->type)), E_COL[e->type], 48, 1.6f);
     }
     if (e->type == E_WELL) {
         AddShock(e->pos, 1.1f, 1.0f);
@@ -741,7 +768,9 @@ static void KillEnemy(Enemy *e, int killer) {
         bool hurt = false;
         for (int k = 0; k < 2; k++) if (W.pl[k].active && (W.pl[k].hp < W.pl[k].maxHp || W.pl[k].downed)) hurt = true;
         float ch = CD()->repair * (hurt ? 2.0f : 1.0f);
-        if (e->type == E_BOSS) {
+        if (IsMiniBoss(e->type)) {
+            for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) { W.pu[i] = (PowerUp){ true, e->pos, PU_REPAIR, 12, 0 }; break; }
+        } else if (IsBoss(e->type)) {
             for (int r = 0; r < 3; r++) for (int i = 0; i < MAX_POWERUPS; i++) if (!W.pu[i].active) {
                 W.pu[i] = (PowerUp){ true, Vector2Add(e->pos, VAng(r * 2.094f, 90)), PU_REPAIR, 14, 0 };
                 break;
@@ -857,6 +886,275 @@ static void BossUpdate(Enemy *e, Player *tg, Vector2 toT, float td, float dt) {
             break;
     }
     (void)td;
+}
+
+
+// ------------------------------------------------------------------ bosses and mini bosses
+static void AnnounceBig(int type, bool boss) {
+    AddText(V2(ACX, ACY - 200), boss ? TextFormat("BOSS: %s", BigName(type)) : TextFormat("MINI BOSS: %s", BigName(type)), E_COL[type], boss ? 64 : 52, 2.2f);
+    PlaySfx(SFX_RUMBLE, boss ? 1.0f : 0.7f, boss ? 0.5f : 0.8f); PlaySfx(SFX_WAVE, 0.7f, boss ? 0.6f : 0.85f);
+    Flash(E_COL[type], boss ? 0.4f : 0.25f); Kick(boss ? 0.8f : 0.5f, 0.1f, 0.02f);
+}
+
+static Vector2 BigSpawnSpot(void) {
+    // the free spot furthest from both players
+    Vector2 best = V2(ACX, AT + 200); float bd = -1;
+    for (int k = 0; k < 12; k++) {
+        Vector2 c = RandomFreeSpot(120, 0); float d = 1e9f;
+        for (int p = 0; p < 2; p++) if (W.pl[p].active && W.pl[p].alive) d = fminf(d, Vector2Distance(c, W.pl[p].pos));
+        if (d > bd) { bd = d; best = c; }
+    }
+    return best;
+}
+
+static void SpawnHydraPods(Enemy *h, int n) {
+    int hi = (int)(h - W.en);
+    for (int k = 0; k < n; k++) {
+        Enemy *p = SpawnEnemy(E_POD, h->pos, 0.6f);
+        if (p) { p->link = hi; p->aux = k * 2 * PI / n; p->fireCD = 1.5f + k * 0.4f; }
+    }
+}
+
+static void SpawnBoss(int type) {
+    Enemy *b = SpawnEnemy(type, V2(ACX, AT + 220), 2.0f);
+    if (!b) return;
+    b->stateT = 3.0f; b->vel = V2(0, 0);
+    if (type == E_HYDRA) { b->aux = 4 + (S.coopDiff >= 2 ? 1 : 0) + (BossNumber(W.wave) >= 4 ? 1 : 0); SpawnHydraPods(b, (int)b->aux); }
+    AnnounceBig(type, true);
+}
+
+static void SpawnMiniBoss(int type) {
+    Vector2 at = BigSpawnSpot();
+    if (type == E_TWIN) {
+        Enemy *a = SpawnEnemy(E_TWIN, Vector2Add(at, V2(-140, 0)), 1.2f);
+        Enemy *b = SpawnEnemy(E_TWIN, Vector2Add(at, V2(140, 0)), 1.2f);
+        if (a && b) { a->link = (int)(b - W.en); b->link = (int)(a - W.en); a->shield = 0; b->shield = PI; a->aux = b->aux = 0; }
+    } else {
+        Enemy *e = SpawnEnemy(type, at, 1.2f);
+        if (e) e->stateT = 2.0f;
+    }
+    AnnounceBig(type, false);
+}
+
+static float SegDist(Vector2 p, Vector2 a, Vector2 b) {
+    Vector2 ab = Vector2Subtract(b, a);
+    float t = Clamp(Vector2DotProduct(Vector2Subtract(p, a), ab) / fmaxf(1, Vector2DotProduct(ab, ab)), 0, 1);
+    return Vector2Distance(p, Vector2Add(a, Vector2Scale(ab, t)));
+}
+
+static void BeamHurt(Vector2 a, Vector2 b, float w) {
+    for (int k = 0; k < 2; k++) {
+        Player *p = &W.pl[k];
+        if (!p->active || !p->alive) continue;
+        if (SegDist(p->pos, a, b) < PLAYER_R + w) HurtPlayer(p, 1, Vector2Normalize(VPerp(Vector2Subtract(b, a))), -1);
+    }
+}
+
+static void SteerTo(Enemy *e, Vector2 want, float acc, float maxSp, float dt) {
+    Vector2 d = Vector2Subtract(want, e->pos);
+    float L = Vector2Length(d);
+    if (L > 1) e->vel = Vector2Add(e->vel, Vector2Scale(d, acc * dt / L));
+    float sp = Vector2Length(e->vel); if (sp > maxSp) e->vel = Vector2Scale(e->vel, maxSp / sp);
+}
+
+// how many beams the warden sweeps with, and where they point
+static int WardenBeams(void) { return 2 + (S.coopDiff >= 2 ? 1 : 0) + (BossNumber(W.wave) >= 5 ? 1 : 0); }
+static Vector2 WardenBeamEnd(Enemy *e, int k) {
+    Vector2 d = VAng(e->shield + k * 2 * PI / WardenBeams(), 1), nrm;
+    return Vector2Add(e->pos, Vector2Scale(d, Raycast(e->pos, d, &nrm)));
+}
+
+// WARDEN: sweeping laser beams, aimed bursts, and phasing across the arena
+static void WardenUpdate(Enemy *e, Player *tg, Vector2 toT, float dt) {
+    float dk = CD()->speed, rage = e->hp < e->maxHp * 0.4f ? 1.3f : 1.0f;
+    e->angle += dt * 0.4f;
+    e->stateT -= dt * rage;
+    if (W.phase != PH_FIGHT) { e->vel = Vector2Scale(e->vel, 1 - 3 * dt); return; }
+    switch (e->state) {
+        case 0:   // telegraph beams (aux 0) then sweep (aux 1)
+            e->vel = Vector2Scale(e->vel, 1 - 4 * dt);
+            if (e->aux == 0) {
+                if (e->stateT <= 0) { e->aux = 1; e->stateT = 3.6f; PlaySfx(SFX_LASER, 0.8f, 0.6f); Kick(0.3f, 0.03f, 0.01f); }
+            } else {
+                e->shield += dt * 0.65f * dk * rage * (e->fireCD > 0 ? 1 : -1);
+                for (int k = 0; k < WardenBeams(); k++) {
+                    Vector2 end = WardenBeamEnd(e, k);
+                    BeamHurt(e->pos, end, 12);
+                    if (frand() < 0.5f) Emit(PK_SPARK, end, VAng(frange(0, 6.28f), frange(100, 400)), 0.3f, 3, E_COL[E_WARDEN], 3);
+                    GridForce(end, 3, 120);
+                }
+                if (e->stateT <= 0) { e->state = 1; e->stateT = 0.8f; e->aux = 0; W.bossVolley = 0; }
+            }
+            break;
+        case 1:   // aimed triple bursts at each player
+            if (tg) SteerTo(e, Vector2Add(tg->pos, Vector2Scale(toT, -450)), 200, 110 * dk, dt);
+            if (e->stateT <= 0) {
+                for (int k = 0; k < 2; k++) {
+                    Player *p = &W.pl[k];
+                    if (!p->active || !p->alive) continue;
+                    float a = atan2f(p->pos.y - e->pos.y, p->pos.x - e->pos.x);
+                    for (int j = -1; j <= 1; j++) {
+                        Vector2 d = VAng(a + j * 0.09f, 1);
+                        EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 10)), d, 620 * dk, 10, (Color){ 120, 240, 255, 255 });
+                    }
+                }
+                PlaySfx(SFX_ENEMYSHOT, 0.6f, 0.8f);
+                e->stateT = 0.45f;
+                if (++W.bossVolley >= 4 + S.coopDiff) { e->state = 2; e->stateT = 0.7f; e->aimDir = BigSpawnSpot(); PlaySfx(SFX_DASH, 0.6f, 0.5f); }
+            }
+            break;
+        case 2:   // phased out (bullets pass through), then reappears with a ring
+            e->vel = Vector2Scale(e->vel, 1 - 6 * dt);
+            if (e->stateT <= 0) {
+                e->pos = e->aimDir; e->vel = V2(0, 0);
+                int n = 16 + 2 * S.coopDiff;
+                for (int k = 0; k < n; k++) { Vector2 d = VAng(k * 2 * PI / n + e->angle, 1); EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 10)), d, 330 * dk, 11, E_COL[E_WARDEN]); }
+                AddRing(e->pos, 400, 0.5f, 10, E_COL[E_WARDEN]); GridForce(e->pos, 40, 500); PlaySfx(SFX_BIGBOOM, 0.5f, 1.4f);
+                e->state = 0; e->aux = 0; e->stateT = 1.1f; e->fireCD = frand() < 0.5f ? 1 : -1;
+                e->shield = tg ? atan2f(tg->pos.y - e->pos.y, tg->pos.x - e->pos.x) + PI / WardenBeams() : 0;   // starts aimed between you
+            }
+            break;
+    }
+}
+
+static int HydraPods(Enemy *h) {
+    int hi = (int)(h - W.en), n = 0;
+    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].type == E_POD && W.en[i].link == hi) n++;
+    return n;
+}
+
+// HYDRA: armoured while its pods live. Kill the pods to expose the core, before they grow back.
+static void HydraUpdate(Enemy *e, Player *tg, Vector2 toT, float dt) {
+    float dk = CD()->speed;
+    e->shield += dt * 0.6f * dk;
+    e->angle -= dt * 0.3f;
+    if (tg) SteerTo(e, Vector2Add(tg->pos, Vector2Scale(toT, -300)), 90, (e->state == 1 ? 40 : 70) * dk, dt);
+    if (W.phase != PH_FIGHT) return;
+    e->stateT -= dt;
+    if (e->state == 0) {
+        if (HydraPods(e) == 0 && e->stateT < 2.0f) {
+            e->state = 1; e->stateT = 8.0f;
+            AddText(V2(e->pos.x, e->pos.y - 110), "CORE EXPOSED", C_GOLD, 50, 1.5f);
+            PlaySfx(SFX_STEEL, 0.8f, 0.6f); AddRing(e->pos, 300, 0.5f, 10, C_GOLD);
+        }
+    } else {
+        e->fireCD -= dt;
+        if (e->fireCD <= 0) {   // spiral while exposed
+            for (int k = 0; k < 3; k++) { Vector2 d = VAng(e->angle * 6 + k * 2 * PI / 3, 1); EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 10)), d, 300 * dk, 10, E_COL[E_HYDRA]); }
+            e->fireCD = 0.16f / dk;
+        }
+        if (e->stateT <= 0) {   // regrow
+            e->aux = fmaxf(3, e->aux - 1);
+            SpawnHydraPods(e, (int)e->aux);
+            e->state = 0; e->stateT = 3.0f;
+            AddText(V2(e->pos.x, e->pos.y - 110), "PODS REGROWN", E_COL[E_HYDRA], 44, 1.3f);
+            PlaySfx(SFX_SPAWN, 0.8f, 0.6f);
+        }
+    }
+}
+
+static void PodUpdate(Enemy *e, Player *tg, Vector2 toT, float dt) {
+    Enemy *h = (e->link >= 0) ? &W.en[e->link] : NULL;
+    if (!h || !h->active || h->type != E_HYDRA) { e->hp = 0; KillEnemy(e, -2); return; }
+    float r = 170 + 30 * sinf(W.time * 1.3f + e->aux);
+    Vector2 want = Vector2Add(h->pos, VAng(h->shield + e->aux, r));
+    e->vel = Vector2Scale(Vector2Subtract(want, e->pos), 8);
+    e->angle = atan2f(toT.y, toT.x);
+    e->fireCD -= dt;
+    if (e->fireCD <= 0 && tg && W.phase == PH_FIGHT) {
+        EnemyFire(Vector2Add(e->pos, Vector2Scale(toT, e->radius + 6)), toT, 420 * CD()->speed, 9, E_COL[E_POD]);
+        PlaySfx(SFX_ENEMYSHOT, 0.25f, 1.3f);
+        e->fireCD = frange(2.2f, 3.2f) / CD()->speed;
+    }
+}
+
+// BRUTE: armour plate on the front. Get round the side or behind it. Charges.
+static void BruteUpdate(Enemy *e, Player *tg, Vector2 toT, float td, float dt) {
+    float dk = CD()->speed;
+    e->stateT -= dt;
+    if (e->state == 0) {
+        Vector2 dir = toT;
+        if (tg && W.nWalls > 0 && !LineOfSight(e->pos, tg->pos)) { Vector2 fd = FlowDir(e->pos); if (fd.x != 0 || fd.y != 0) dir = fd; }
+        SteerTo(e, Vector2Add(e->pos, Vector2Scale(dir, 100)), 500, 105 * dk, dt);
+        float want = atan2f(toT.y, toT.x);
+        e->angle += Clamp(AngDiff(e->angle, want), -1.3f * dt, 1.3f * dt);   // turns slowly, so flank it
+        if (tg && e->stateT <= 0 && td < 650 && LineOfSight(e->pos, tg->pos) && W.phase == PH_FIGHT) {
+            e->state = 1; e->stateT = 0.85f; e->aimDir = VAng(e->angle, 1); PlaySfx(SFX_RUMBLE, 0.6f, 1.0f);
+        }
+    } else if (e->state == 1) {
+        e->vel = Vector2Scale(e->vel, 1 - 8 * dt);
+        if (e->stateT > 0.25f) { float want = atan2f(toT.y, toT.x); e->angle += Clamp(AngDiff(e->angle, want), -2.0f * dt, 2.0f * dt); }
+        e->aimDir = VAng(e->angle, 1);
+        if (e->stateT <= 0) { e->state = 2; e->stateT = 0.7f; e->vel = Vector2Scale(e->aimDir, 780 * dk); PlaySfx(SFX_DASH, 0.7f, 0.5f); }
+    } else {
+        GridForce(e->pos, 5, 200);
+        if (frand() < 0.7f) Emit(PK_SPARK, e->pos, Vector2Scale(e->vel, -0.3f), 0.3f, 4, E_COL[E_BRUTE], 3);
+        if (e->stateT <= 0) {   // stomp: a ring of shots when the charge ends
+            int n = 10 + 2 * S.coopDiff;
+            for (int k = 0; k < n; k++) { Vector2 d = VAng(k * 2 * PI / n, 1); EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 8)), d, 300 * dk, 10, E_COL[E_BRUTE]); }
+            PlaySfx(SFX_BIGBOOM, 0.4f, 1.5f); AddRing(e->pos, 250, 0.4f, 8, E_COL[E_BRUTE]);
+            e->state = 0; e->stateT = frange(2.5f, 3.5f) / dk;
+        }
+    }
+}
+
+static inline bool TwinBeamOn(void) { return fmodf(W.time, 4.0f) < 2.5f; }
+static inline bool TwinBeamWarn(void) { return fmodf(W.time, 4.0f) > 3.3f; }
+
+// TWINS: a pair that orbit each other with a laser between them. Kill one and the other goes berserk.
+static void TwinUpdate(Enemy *e, Player *tg, Vector2 toT, float dt) {
+    float dk = CD()->speed;
+    Enemy *o = (e->link >= 0) ? &W.en[e->link] : NULL;
+    bool paired = o && o->active && o->type == E_TWIN && o->link == (int)(e - W.en);
+    e->angle += dt * 3;
+    if (paired) {
+        Vector2 mid = Vector2Scale(Vector2Add(e->pos, o->pos), 0.5f);
+        if (tg) { Vector2 d = Vector2Subtract(tg->pos, mid); float L = Vector2Length(d); if (L > 1) mid = Vector2Add(mid, Vector2Scale(d, 75 * dk * dt / L)); }
+        e->shield += dt * 1.3f * dk;
+        float r = 190 + 80 * sinf(W.time * 0.7f);
+        Vector2 want = Vector2Add(mid, VAng(e->shield, r));
+        e->vel = Vector2Scale(Vector2Subtract(want, e->pos), 6);
+        float sp = Vector2Length(e->vel); if (sp > 650) e->vel = Vector2Scale(e->vel, 650 / sp);
+        if (W.phase == PH_FIGHT && TwinBeamOn() && e < o) BeamHurt(e->pos, o->pos, 8);
+    } else {
+        if (e->aux == 0) { e->aux = 1; AddText(V2(e->pos.x, e->pos.y - 60), "BERSERK", E_COL[E_TWIN], 44, 1.2f); PlaySfx(SFX_RUMBLE, 0.6f, 1.4f); e->fireCD = 1; }
+        if (tg) SteerTo(e, tg->pos, 600, 230 * dk, dt);
+        e->fireCD -= dt;
+        if (e->fireCD <= 0 && W.phase == PH_FIGHT) {
+            int n = 12 + 2 * S.coopDiff;
+            for (int k = 0; k < n; k++) { Vector2 d = VAng(k * 2 * PI / n + e->angle, 1); EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 8)), d, 340 * dk, 10, E_COL[E_TWIN]); }
+            PlaySfx(SFX_ENEMYSHOT, 0.5f, 0.9f);
+            e->fireCD = 1.6f / dk;
+        }
+    }
+}
+
+// HIVE: hangs back and keeps pumping out swarmers
+static void HiveUpdate(Enemy *e, Player *tg, Vector2 toT, float td, float dt) {
+    float dk = CD()->speed;
+    e->angle += dt * 0.8f;
+    if (tg) {
+        Vector2 dir = toT;
+        if (W.nWalls > 0 && !LineOfSight(e->pos, tg->pos)) { Vector2 fd = FlowDir(e->pos); if (fd.x != 0 || fd.y != 0) dir = fd; td = 900; }
+        SteerTo(e, Vector2Add(e->pos, Vector2Scale(dir, td > 550 ? 100 : -100)), 300, 60 * dk, dt);
+    }
+    if (W.phase != PH_FIGHT) return;
+    e->stateT -= dt * (e->hp < e->maxHp * 0.5f ? 1.5f : 1.0f);
+    e->fireCD -= dt;
+    if (e->stateT <= 0 && CountEnemies() < 90) {
+        int n = 3 + S.coopDiff;
+        for (int k = 0; k < n; k++) {
+            Enemy *m = SpawnEnemy(k == 0 && W.wave >= 15 ? E_DODGER : E_SEEKER, Vector2Add(e->pos, VAng(e->angle + k * 2 * PI / n, e->radius + 20)), 0.2f);
+            if (m) m->vel = VAng(e->angle + k * 2 * PI / n, 320);
+        }
+        PlaySfx(SFX_SPAWN, 0.5f, 1.2f); AddRing(e->pos, 160, 0.35f, 6, E_COL[E_HIVE]);
+        e->stateT = 3.2f / dk;
+    }
+    if (e->fireCD <= 0) {
+        int n = 10;
+        for (int k = 0; k < n; k++) { Vector2 d = VAng(k * 2 * PI / n - e->angle, 1); EnemyFire(Vector2Add(e->pos, Vector2Scale(d, e->radius + 8)), d, 260 * dk, 10, E_COL[E_HIVE]); }
+        e->fireCD = 4.0f / dk;
+    }
 }
 
 static void EnemiesUpdate(float dt) {
@@ -977,6 +1275,12 @@ static void EnemiesUpdate(float dt) {
                 }
             } break;
             case E_BOSS: BossUpdate(e, tg, toT, td, dt); bounce = 0.6f; break;
+            case E_WARDEN: WardenUpdate(e, tg, toT, dt); bounce = 0.5f; break;
+            case E_HYDRA: HydraUpdate(e, tg, toT, dt); bounce = 0.5f; break;
+            case E_POD: PodUpdate(e, tg, toT, dt); bounce = 0.3f; break;
+            case E_BRUTE: BruteUpdate(e, tg, toT, td, dt); bounce = 0.3f; break;
+            case E_TWIN: TwinUpdate(e, tg, toT, dt); bounce = 0.5f; break;
+            case E_HIVE: HiveUpdate(e, tg, toT, td, dt); bounce = 0.6f; break;
             case E_WELL: {
                 e->vel = Vector2Add(e->vel, Vector2Scale(toT, 30 * dt));
                 float sp = Vector2Length(e->vel); if (sp > 45) e->vel = Vector2Scale(e->vel, 45 / sp);
@@ -1006,10 +1310,10 @@ static void EnemiesUpdate(float dt) {
             } break;
         }
         // separation
-        if (e->type != E_WELL && e->type != E_DRIFTER && e->type != E_BOSS) {
+        if (e->type != E_WELL && e->type != E_DRIFTER && !IsBig(e->type)) {
             for (int k = i + 1; k < MAX_ENEMIES; k++) {
                 Enemy *o = &W.en[k];
-                if (!o->active || o->spawnT > 0 || o->type == E_WELL || o->type == E_BOSS) continue;
+                if (!o->active || o->spawnT > 0 || o->type == E_WELL || IsBig(o->type)) continue;
                 Vector2 d = Vector2Subtract(e->pos, o->pos);
                 float rr = e->radius + o->radius, d2 = d.x * d.x + d.y * d.y;
                 if (d2 < rr * rr && d2 > 0.01f) {
@@ -1025,7 +1329,7 @@ static void EnemiesUpdate(float dt) {
             Player *p = &W.pl[k];
             if (!p->active || !p->alive) continue;
             if (Vector2Distance(p->pos, e->pos) < e->radius + PLAYER_R * 0.75f) {
-                if (p->shieldT > 0 && e->type != E_WELL && e->type != E_BOSS) { KillEnemy(e, k); HurtPlayer(p, 1, toT, -1); break; }
+                if (p->shieldT > 0 && e->type != E_WELL && !IsBig(e->type)) { KillEnemy(e, k); HurtPlayer(p, 1, toT, -1); break; }
                 HurtPlayer(p, 1, Vector2Negate(toT), -1);
             }
         }
@@ -1053,7 +1357,7 @@ static void StartWave(int n) {
     W.wave = n;
     W.toSpawn = (int)(fminf(18 + n * 8, 220) * (1 + 0.15f * (S.coopDiff - 1)));
     if (BossWave(n)) W.toSpawn = 24 + n;
-    W.bossSpawned = false;
+    W.bossSpawned = false; W.miniSpawned = false; W.waveTotal = W.toSpawn;
     W.spawnT = 0.6f; W.waveKills = 0;
     W.phase = PH_WAVEINTRO; W.phaseT = 0;
     PlaySfx(SFX_WAVE, 0.6f, 1);
@@ -1066,11 +1370,18 @@ static void CoopSpawner(float dt) {
     int n = W.wave;
     if (BossWave(n) && !W.bossSpawned) {
         W.bossSpawned = true;
-        Enemy *b = SpawnEnemy(E_BOSS, V2(ACX, AT + 200), 2.0f);
-        if (b) { b->stateT = 3.0f; b->vel = V2(0, 0); }
+        SpawnBoss(BossForWave(n));
+        if (BossNumber(n) >= 4) SpawnMiniBoss(MiniForWave(n + 7));   // second time round they bring an escort
         PlaySfx(SFX_RUMBLE, 1.0f, 0.5f); PlaySfx(SFX_WAVE, 0.8f, 0.6f);
         Flash(E_COL[E_BOSS], 0.4f); Kick(0.8f, 0.1f, 0.02f);
         W.spawnT = 6.0f;
+        return;
+    }
+    if (MiniWave(n) && !W.miniSpawned && W.toSpawn <= W.waveTotal / 2) {
+        W.miniSpawned = true;
+        SpawnMiniBoss(MiniForWave(n));
+        if (n >= 30) SpawnMiniBoss(MiniForWave(n + 10));
+        W.spawnT = 3.0f;
         return;
     }
     bool swarm = SwarmWave(n);
@@ -1185,16 +1496,21 @@ static void BulletsUpdate(float dt) {
                     Enemy *e = &W.en[k];
                     if (!e->active || e->spawnT > 0) continue;
                     float bd = Vector2Distance(e->pos, b->pos);
-                    if (e->type == E_BOSS && bd < e->radius + 26 + b->radius && bd > e->radius - 4 && BossShieldBlocks(e, b->pos)) {
+                    bool blocked = false;
+                    if (e->type == E_BOSS && bd < e->radius + 26 + b->radius && bd > e->radius - 4 && BossShieldBlocks(e, b->pos)) blocked = true;
+                    if (e->type == E_HYDRA && e->state == 0 && bd < e->radius + 18 + b->radius) blocked = true;
+                    if (e->type == E_WARDEN && e->state == 2 && bd < e->radius + b->radius) blocked = true;   // phased out
+                    if (e->type == E_BRUTE && bd < e->radius + 10 + b->radius && fabsf(AngDiff(e->angle, atan2f(b->pos.y - e->pos.y, b->pos.x - e->pos.x))) < 1.05f) blocked = true;
+                    if (blocked) {
                         Vector2 n = Vector2Normalize(Vector2Subtract(b->pos, e->pos));
-                        for (int s = 0; s < 6; s++) Emit(PK_SPARK, b->pos, Vector2Scale(Vector2Add(n, VAng(frange(0, 6.28f), 0.7f)), frange(200, 500)), 0.25f, 2, E_COL[E_BOSS], 4);
+                        for (int s = 0; s < 6; s++) Emit(PK_SPARK, b->pos, Vector2Scale(Vector2Add(n, VAng(frange(0, 6.28f), 0.7f)), frange(200, 500)), 0.25f, 2, E_COL[e->type], 4);
                         PlaySfx(SFX_STEEL, 0.15f, frange(1.3f, 1.6f));
                         b->active = false; dead = true; break;
                     }
                     if (bd < e->radius + b->radius) {
                         e->hp -= b->dmg * (b->kind == BK_MISSILE ? 1.7f : 1.0f);
                         e->hitFlash = 1;
-                        if (e->type != E_WELL && e->type != E_BOSS) e->vel = Vector2Add(e->vel, Vector2Scale(Vector2Normalize(b->vel), e->type == E_CHARGER && e->state == 2 ? 20 : 140));
+                        if (e->type != E_WELL && !IsBig(e->type)) e->vel = Vector2Add(e->vel, Vector2Scale(Vector2Normalize(b->vel), e->type == E_CHARGER && e->state == 2 ? 20 : 140));
                         else GridForce(e->pos, 4, 120);
                         if (b->owner < 2) W.pl[b->owner].hits++;
                         Burst(b->pos, 4, 80, 300, ColLerp(b->col, E_COL[e->type], 0.5f), 0.25f, PK_SPARK);
@@ -1335,6 +1651,18 @@ static void CoopPhaseUpdate(float dt, float realDt) {
             break;
     }
     CoopMapsUpdate(dt, realDt);
+    // a partner who's out for good comes back as soon as the team has a spare ship again
+    if (W.phase != PH_GAMEOVER && W.lives > 0) {
+        for (int k = 0; k < 2; k++) {
+            Player *p = &W.pl[k], *m = &W.pl[1 - k];
+            if (!p->active || !p->out || !m->active || !m->alive) continue;
+            p->out = false; W.lives--; p->respawnT = 1.5f;
+            AddText(V2(ACX, ACY - 120), k == 0 ? "CYAN IS BACK" : "MAGENTA IS BACK", p->col, 54, 1.8f);
+            PlaySfx(SFX_LIFE, 0.6f, 1.2f);
+            Rumble(p->dev, 0.4f, 0.6f, 250);
+            break;
+        }
+    }
     if (W.phase != PH_GAMEOVER) {
         bool anyAlive = false, anyPending = false;
         for (int k = 0; k < 2; k++) {

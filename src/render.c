@@ -119,7 +119,7 @@ static void DrawEnemy(Enemy *e) {
         Glow(e->pos, r * 3, ColA(c, 0.3f * (1 - k)));
         return;
     }
-    if (e->type != E_BOSS) Glow(e->pos, r * 4.5f, ColA(c, 0.28f));
+    if (!IsBoss(e->type)) Glow(e->pos, r * 4.5f, ColA(c, 0.28f));
     if (e->elite) {   // gold crown ring marks the tough ones
         NeonCircle(e->pos, r * 1.55f, C_GOLD, 0.55f + 0.25f * sinf(e->t * 6), 18);
         for (int k = 0; k < 3; k++) { float a = e->t * 2 + k * 2.094f; QDiscV(Vector2Add(e->pos, VAng(a, r * 1.55f)), 4, C_GOLD); }
@@ -152,6 +152,98 @@ static void DrawEnemy(Enemy *e) {
             Vector2 dm[4] = { { 1.4f, 0 }, { 0, -0.6f }, { -0.9f, 0 }, { 0, 0.6f } };
             NeonPoly(dm, 4, e->pos, e->angle, r, c, 1);
             NeonCircle(e->pos, r * 0.3f, (Color){ 255, 50, 50, 255 }, 1, 10);
+        } break;
+        case E_WARDEN: {
+            bool phased = e->state == 2;
+            float a = phased ? 0.25f + 0.25f * sinf(e->t * 30) : 1;
+            Glow(e->pos, r * 4.5f, ColA(c, 0.32f * a));
+            Vector2 hex[6]; for (int k = 0; k < 6; k++) hex[k] = VAng(k * PI / 3, 1);
+            NeonPoly(hex, 6, e->pos, e->angle, r, ColA(c, a), 1);
+            NeonPoly(hex, 6, e->pos, -e->angle * 1.5f, r * 0.6f, ColA(ColLerp(c, WHITE, 0.4f), a), 0.8f);
+            QDiscV(e->pos, r * 0.18f, ColA(WHITE, a));
+            if (e->state == 0) {
+                for (int k = 0; k < WardenBeams(); k++) {
+                    Vector2 end = WardenBeamEnd(e, k);
+                    if (e->aux == 0) {   // telegraph
+                        float bl = fmodf(e->stateT * 10, 1) < 0.5f ? 0.7f : 0.25f;
+                        QLine(e->pos, end, 2, ColA(c, bl));
+                    } else {
+                        QLine(e->pos, end, 40, ColA(c, 0.12f));
+                        QLine(e->pos, end, 16, ColA(c, 0.6f));
+                        QLine(e->pos, end, 5, WHITE);
+                        Glow(end, 60, ColA(c, 0.7f));
+                    }
+                }
+            }
+            if (phased) {   // where it'll land
+                NeonCircle(e->aimDir, r, ColA(c, 0.5f), 0.6f, 20);
+                QLine(e->pos, e->aimDir, 2, ColA(c, 0.3f));
+            }
+        } break;
+        case E_HYDRA: {
+            Glow(e->pos, r * 4.5f, ColA(c, 0.3f));
+            Vector2 pent[5]; for (int k = 0; k < 5; k++) pent[k] = VAng(k * 2 * PI / 5, 1);
+            NeonPoly(pent, 5, e->pos, e->angle, r, c, 1);
+            NeonPoly(pent, 5, e->pos, -e->angle * 2, r * 0.55f, e->state == 1 ? C_GOLD : ColLerp(c, WHITE, 0.3f), 0.9f);
+            if (e->state == 0) {   // armour shell while pods live
+                NeonCircle(e->pos, r + 18, ColA(ColLerp(c, WHITE, 0.3f), 0.7f + 0.2f * sinf(e->t * 5)), 0.9f, 36);
+                int hi = (int)(e - W.en);
+                for (int i = 0; i < MAX_ENEMIES; i++) {
+                    Enemy *p = &W.en[i];
+                    if (p->active && p->type == E_POD && p->link == hi && p->spawnT <= 0) QLine(e->pos, p->pos, 3, ColA(E_COL[E_POD], 0.35f));
+                }
+            } else {
+                QDiscV(e->pos, r * 0.25f, ColLerp(C_GOLD, WHITE, 0.5f + 0.5f * sinf(e->t * 12)));
+                NeonCircle(e->pos, r + 8, ColA(C_GOLD, 0.5f + 0.5f * sinf(e->t * 12)), 0.6f, 30);
+            }
+        } break;
+        case E_POD: {
+            Vector2 sq[4] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+            NeonPoly(sq, 4, e->pos, e->t * 2, r, c, 1);
+            NeonCircle(e->pos, r * 0.45f, WHITE, 0.7f, 10);
+        } break;
+        case E_BRUTE: {
+            Glow(e->pos, r * 4, ColA(c, 0.3f));
+            Vector2 body[6] = { { 0.9f, -0.7f }, { 0.9f, 0.7f }, { -0.3f, 1 }, { -1, 0.5f }, { -1, -0.5f }, { -0.3f, -1 } };
+            Color bc = c;
+            if (e->state == 1) {
+                float bl = fmodf(e->stateT * 12, 1) < 0.5f ? 1 : 0.35f;
+                Vector2 nrm; float dist = fminf(Raycast(e->pos, e->aimDir, &nrm), 700);
+                Vector2 end = Vector2Add(e->pos, Vector2Scale(e->aimDir, dist));
+                QLine(e->pos, end, r * 2, ColA(c, 0.10f * bl)); QLine(e->pos, end, 2, ColA(c, 0.6f * bl));
+                bc = ColLerp(c, WHITE, 0.5f * bl);
+            }
+            NeonPoly(body, 6, e->pos, e->angle, r, bc, 1);
+            // front armour arc
+            for (int k = 0; k < 8; k++) {
+                float a0 = e->angle - 1.05f + k * 2.1f / 8, a1 = a0 + 2.1f / 8;
+                Vector2 p0 = Vector2Add(e->pos, VAng(a0, r + 10)), p1 = Vector2Add(e->pos, VAng(a1, r + 10));
+                QLine(p0, p1, 12, ColA(WHITE, 0.15f)); QLine(p0, p1, 5, ColLerp(c, WHITE, 0.6f));
+            }
+            QDiscV(Vector2Add(e->pos, VAng(e->angle + PI, r * 0.55f)), 7, C_GOLD);   // weak back
+        } break;
+        case E_TWIN: {
+            Enemy *o = e->link >= 0 ? &W.en[e->link] : NULL;
+            bool paired = o && o->active && o->type == E_TWIN && o->link == (int)(e - W.en);
+            if (paired && e < o && o->spawnT <= 0) {
+                if (TwinBeamOn()) {
+                    QLine(e->pos, o->pos, 26, ColA(c, 0.15f)); QLine(e->pos, o->pos, 9, ColA(c, 0.75f)); QLine(e->pos, o->pos, 3, WHITE);
+                } else if (TwinBeamWarn()) {
+                    QLine(e->pos, o->pos, 2, ColA(c, fmodf(W.time * 10, 1) < 0.5f ? 0.8f : 0.2f));
+                } else QLine(e->pos, o->pos, 1.5f, ColA(c, 0.15f));
+            }
+            Color tc = paired ? c : ColLerp(c, (Color){ 255, 40, 40, 255 }, 0.5f + 0.5f * sinf(e->t * 10));
+            Vector2 tri[3]; for (int k = 0; k < 3; k++) tri[k] = VAng(k * 2 * PI / 3, 1);
+            NeonPoly(tri, 3, e->pos, e->angle, r, tc, 1);
+            NeonPoly(tri, 3, e->pos, -e->angle + PI, r * 0.7f, tc, 0.7f);
+            QDiscV(e->pos, r * 0.22f, WHITE);
+        } break;
+        case E_HIVE: {
+            Glow(e->pos, r * 4, ColA(c, 0.3f));
+            Vector2 hex[6]; for (int k = 0; k < 6; k++) hex[k] = VAng(k * PI / 3, 1);
+            NeonPoly(hex, 6, e->pos, e->angle, r, c, 1);
+            for (int k = 0; k < 6; k++) NeonPoly(hex, 6, Vector2Add(e->pos, VAng(e->angle + k * PI / 3 + PI / 6, r * 0.5f)), e->angle, r * 0.22f, ColA(c, 0.7f), 0.6f);
+            QDiscV(e->pos, r * 0.18f, ColLerp(c, WHITE, 0.5f + 0.5f * sinf(e->t * 6)));
         } break;
         case E_BOSS: {
             float pulse = 1 + 0.04f * sinf(e->t * 4);
@@ -391,17 +483,20 @@ static void DrawHudVersus(void) {
 static long BestScore(void) { return HST[W.pl[1].active ? 0 : 1][0].score; }
 
 static void DrawHudCoop(void) {
-    for (int b = 0; b < MAX_ENEMIES; b++) {
+    int bars = 0;
+    for (int b = 0; b < MAX_ENEMIES && bars < 3; b++) {
         Enemy *e = &W.en[b];
-        if (!e->active || e->type != E_BOSS || e->spawnT > 0) continue;
+        if (!e->active || !(IsBoss(e->type) || IsMiniBoss(e->type)) || e->spawnT > 0) continue;
+        bool boss = IsBoss(e->type);
         float k = Clamp(e->hp / e->maxHp, 0, 1);
-        float w = 900, x = VW / 2 - w / 2, y = AT + 26;
-        Color bc = E_COL[E_BOSS];
-        QLine(V2(x, y), V2(x + w, y), 14, ColA(bc, 0.18f));
-        QLine(V2(x, y), V2(x + w * k, y), 10, ColLerp(bc, WHITE, e->hitFlash * 0.6f));
-        QLine(V2(x, y), V2(x + w * k, y), 3, WHITE);
-        Txt(fUI, "OVERMIND", x - 24, y - 15, 30, ColA(bc, 0.9f), 2);
-        break;
+        float w = boss ? 900 : 560, x = VW / 2 - w / 2 + (boss ? 0 : 170), y = AT + 26 + bars * 34;
+        Color bc = E_COL[e->type];
+        QLine(V2(x, y), V2(x + w, y), boss ? 14 : 10, ColA(bc, 0.18f));
+        QLine(V2(x, y), V2(x + w * k, y), boss ? 10 : 7, ColLerp(bc, WHITE, e->hitFlash * 0.6f));
+        QLine(V2(x, y), V2(x + w * k, y), boss ? 3 : 2, WHITE);
+        Txt(fUI, BigName(e->type), x - 24, y - 15, boss ? 30 : 24, ColA(bc, 0.9f), 2);
+        if (e->type == E_HYDRA && e->state == 0) Txt(fUI, "KILL THE PODS", x + w + 20, y - 13, 24, ColA(C_GOLD, 0.8f), 0);
+        bars++;
     }
 
     char buf[64];
@@ -480,9 +575,16 @@ static void DrawPhaseOverlay(void) {
             TxtC(fUI, CoopMapName(W.map), VW / 2, ACY + 30, 52, ColA(W.accentTarget, a));
             const char *sub = NULL;
             bool two = W.pl[1].active;
-            if (BossWave(W.wave)) sub = "BOSS: THE OVERMIND - SHOOT THROUGH THE GAPS";
+            if (BossWave(W.wave)) {
+                int bt = BossForWave(W.wave);
+                sub = bt == E_BOSS ? "BOSS: THE OVERMIND - SHOOT THROUGH THE GAPS" : bt == E_WARDEN ? "BOSS: THE WARDEN - DODGE THE SWEEPING BEAMS" : "BOSS: THE HYDRA - KILL THE PODS TO EXPOSE THE CORE";
+            }
+            else if (MiniWave(W.wave)) {
+                int mt = MiniForWave(W.wave);
+                sub = mt == E_BRUTE ? "MINI BOSS: BRUTE - ARMOURED FRONT, HIT IT FROM BEHIND" : mt == E_TWIN ? "MINI BOSS: TWINS - DON'T CROSS THE BEAM" : "MINI BOSS: HIVE - KILL IT BEFORE IT SWARMS YOU";
+            }
+            else if (W.wave == 5) sub = "SWARM, PLUS CHARGERS - WATCH FOR THE FLASH, THEN MOVE";
             else if (W.wave % 5 == 0) sub = "SWARM INCOMING";
-            else if (W.wave == 5) sub = "NEW: CHARGERS - WATCH FOR THE FLASH, THEN MOVE";
             else if (W.wave == 8) sub = "NEW: SNIPERS - GET OUT OF THE RED LINE";
             else if (W.wave == 2) sub = "NEW: DODGERS - THEY SIDESTEP YOUR SHOTS";
             else if (W.wave == 3) sub = "NEW: SPLITTERS - BREAK INTO THREE";

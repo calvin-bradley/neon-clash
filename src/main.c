@@ -227,6 +227,30 @@ int main(int argc, char **argv) {
         else if (!strcmp(testScenario, "jukebox")) A.state = ST_JUKEBOX;
     }
 
+    if (A.testMode && !strcmp(testScenario, "hksim")) {
+        // hockey soak test: CPU v CPU with power-ups and multi-puck, count frames of live play with no puck
+        for (int pk = 1; pk <= 3; pk++) {
+            long empty = 0, fight = 0; int matches = 0, goals = 0;
+            srand(99 + pk);
+            StartHockey(true, 1, 7, pk, pk == 2, true); A.state = ST_PLAY;
+            for (int f = 0; f < A.testFrames; f++) {
+                WorldStep(FDT);
+                if (W.phase == PH_FIGHT) {
+                    fight++;
+                    int live = 0; for (int i = 0; i < HK_MAX_PUCKS; i++) if (HK.pk[i].active) live++;
+                    if (live == 0) empty++;
+                }
+                if (W.phase == PH_MATCHEND || (W.phase == PH_ROUNDEND && W.phaseT > 3)) {
+                    if (HK.score[0] >= HK.firstTo || HK.score[1] >= HK.firstTo) { matches++; goals += HK.score[0] + HK.score[1]; StartHockey(true, 1, 7, pk, pk == 2, true); A.state = ST_PLAY; }
+                }
+            }
+            printf("pucks %d: %.1f min of play, %d matches, %d goals, longest-gap check: %ld empty frames (%.2f%%)\n",
+                   pk, fight / 3600.0f, matches, goals, empty, 100.0 * empty / (fight ? fight : 1));
+            fflush(stdout);
+        }
+        CloseWindow();
+        return 0;
+    }
     if (A.testMode && !strcmp(testScenario, "sim")) {
         // balance check: two CPUs play co-op with no rendering, several runs per difficulty
         int runs = firstTo > 0 ? firstTo : 4;
@@ -239,7 +263,7 @@ int main(int argc, char **argv) {
                 int f = 0, lastWave = 0; bool bossSeen = false;
                 while (f < A.testFrames && W.phase != PH_GAMEOVER) {
                     WorldStep(FDT); f++;
-                    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && W.en[i].type == E_BOSS) bossSeen = true;
+                    for (int i = 0; i < MAX_ENEMIES; i++) if (W.en[i].active && IsBoss(W.en[i].type)) bossSeen = true;
                     if (W.wave != lastWave) { if (bossSeen && BossWave(lastWave)) bossKills++; bossSeen = false; lastWave = W.wave; }
                 }
                 tot += W.wave; sc += W.score; if (W.wave > best) best = W.wave; if (W.wave < worst) worst = W.wave;

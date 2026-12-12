@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds x86 test binary and aarch64 Pi 5 binary
+# Paths are from the original build machine: edit RL, the SDL include/lib paths and the zig wrapper for yours.
 set -e
 RL=/home/claude/raylib/src
 INC="-I$RL -I/home/claude/sdl-arm/include/SDL2 -Isrc"
