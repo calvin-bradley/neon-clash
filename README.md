@@ -1,6 +1,6 @@
 # NEON CLASH
 
-A neon arcade for two, built for the **Raspberry Pi 5 running Batocera**. Four games in one: a twin-stick versus shooter, an endless co-op survival shooter, air hockey and breakout. Grab a mate and two pads.
+A neon arcade for two, built for the **Raspberry Pi 5 running Batocera**, and it also runs on **Windows**. Four games in one: a twin-stick versus shooter, an endless co-op survival shooter, air hockey and breakout. Grab a mate and two pads.
 
 Written in C with raylib. It runs natively on the Pi 5's GPU (OpenGL ES 2), at 60 fps with bloom, screen shake, a warping background grid and synth music made in code. Nothing to install apart from the game itself.
 
@@ -61,6 +61,16 @@ To update, copy the new files over the old ones. Your settings and high scores l
 
 It was built and tested for the Pi 5. It uses the SDL2 that ships with Batocera, so there's nothing else to install. It might run on a Pi 4 too, but that hasn't been tested. If it's slow, set Render Scale or Bloom lower in Settings.
 
+## Play on Windows
+
+1. Download `NeonClash-v1.3-Windows.zip` from [Releases](../../releases).
+2. Unzip it somewhere you can write to, such as the Desktop or Documents. Don't use Program Files, because the game saves settings in its own folder.
+3. Double-click `NeonClash.exe`. Keep `SDL2.dll` next to it.
+
+The game isn't code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info**, then **Run anyway**.
+
+It runs fullscreen. Press **F11** to switch to a window, or start it with `NeonClash.exe --windowed`. Gamepads and the keyboard both work. Players take pads first, then the keyboard, so with one pad plugged in the pad is player 1 and the keyboard is player 2.
+
 ## Controls
 
 | | Gamepad | Keyboard (player 1) |
@@ -71,6 +81,7 @@ It was built and tested for the Pi 5. It uses the SDL2 that ships with Batocera,
 | Menus | D-pad / stick, A select, B back | Arrows, Enter, Backspace |
 | Pause | Start | P / Esc |
 | Quit | Hold Select + Start for 1 second, or Hotkey + Start | EXIT on the title menu |
+| Fullscreen / window (PC) | | F11 |
 
 Xbox, PlayStation and 8BitDo pads work out of the box. Pads that SDL doesn't know can be mapped by dropping a `gamecontrollerdb.txt` into the `NeonClash` folder.
 
@@ -100,6 +111,8 @@ make RAYLIB=raylib/src
 On a desktop PC you can build raylib with `GRAPHICS=GRAPHICS_API_OPENGL_33` instead.
 
 The release binary is cross-compiled for aarch64 with `zig cc` against glibc 2.28, so it runs on Batocera's older glibc. `tools/cross-build.sh` shows how. It has paths from the original build machine, so edit those first.
+
+The Windows build is cross-compiled with `zig cc` too. See `tools/build-windows.sh`. It uses desktop OpenGL 3.3 (`-DNC_GL33` switches the shaders to GLSL 330) and links SDL2 as a DLL.
 
 Headless test modes (`--test <frames> <scenario>`) take screenshots, run balance sims and record video. See `src/main.c`.
 

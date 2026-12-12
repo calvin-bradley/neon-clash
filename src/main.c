@@ -169,6 +169,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--first") && i + 1 < argc) firstTo = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shots") && i + 1 < argc) A.testShotEvery = atoi(argv[++i]);
     }
+#ifdef _WIN32
+    if (!A.testMode) { freopen("log.txt", "w", stdout); freopen("log.txt", "a", stderr); setvbuf(stdout, NULL, _IONBF, 0); }   // no console on Windows
+#endif
     srand((unsigned)time(NULL));
     for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--music-preview")) { RenderMusicPreview("music_preview.wav", 16); return 0; }
     LoadData();
@@ -285,6 +288,10 @@ int main(int argc, char **argv) {
     int frame = 0, shotN = 0;
     double simTime = 0, renderTime = 0;
     while (!A.quit && (!WindowShouldClose() || A.testMode)) {
+        if (IsKeyPressed(KEY_F11) && !A.testMode) {   // PC: switch between fullscreen and a window
+            if (IsWindowFullscreen()) { ToggleFullscreen(); SetWindowSize(1280, 720); SetWindowPosition(100, 100); ShowCursor(); }
+            else { int m = GetCurrentMonitor(); SetWindowSize(GetMonitorWidth(m), GetMonitorHeight(m)); ToggleFullscreen(); HideCursor(); }
+        }
         A.frameStart = GetTime();
         float frameDt = A.testMode ? FDT : GetFrameTime();
         if (frameDt > 0.1f) frameDt = 0.1f;

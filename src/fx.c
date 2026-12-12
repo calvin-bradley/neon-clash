@@ -50,8 +50,13 @@ static void QDisc(Vector2 p, float r, Color c, int segs) {
 }
 static inline void QDiscV(Vector2 p, float r, Color c) { QDisc(p, r, c, 24); }
 
+#ifdef NC_GL33   // desktop OpenGL 3.3 (Windows build): same shaders, GLSL 330 spellings
+#define GLSL_HEAD "#version 330\n#define texture2D texture\nout vec4 nc_FragColor;\n#define gl_FragColor nc_FragColor\n" \
+                  "in vec2 fragTexCoord;\nin vec4 fragColor;\nuniform sampler2D texture0;\n"
+#else
 #define GLSL_HEAD "#version 100\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" \
                   "varying vec2 fragTexCoord;\nvarying vec4 fragColor;\nuniform sampler2D texture0;\n"
+#endif
 
 static const char *FS_BRIGHT = GLSL_HEAD
     "uniform vec2 texel;\nuniform float threshold;\n"
